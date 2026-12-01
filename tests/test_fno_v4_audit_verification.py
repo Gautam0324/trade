@@ -50,24 +50,27 @@ class TestFnoV4AuditVerification:
         assert fno_trader.BREAKEVEN_LOCK_PCT == 0.12, "Breakeven lock must be active at +12%"
 
     def test_3_config_vs_runtime_discrepancy_phantom_indicators(self):
-        """Verify that VWAP and multi-strategy confluence advertised in config/logs are absent in fno_trader."""
+        """Verify V3 baseline lacked VWAP/RSI/ADX while V4 fno_trader now computes VWAP, RSI, and ADX."""
+        with open(BASE_DIR / "trader" / "fno_trader_v3_baseline.py", "r", encoding="utf-8") as f:
+            v3_code = f.read()
         with open(BASE_DIR / "trader" / "fno_trader.py", "r", encoding="utf-8") as f:
-            code = f.read()
+            v4_code = f.read()
 
-        assert "VWAP" in code, "Startup message advertises VWAP"
-        assert "calculate_vwap" not in code, "VWAP indicator calculation is completely absent in fno_trader.py"
-        assert "indicators.calculate_rsi" not in code, "RSI is never used in fno_trader.py"
-        assert "indicators.calculate_adx" not in code, "ADX is never used in fno_trader.py"
-        assert "indicators.calculate_atr" not in code, "ATR is never used in fno_trader.py"
+        assert "calculate_vwap" not in v3_code, "V3 baseline lacked VWAP calculation"
+        assert "indicators.calculate_vwap" in v4_code, "V4 fno_trader must compute session VWAP"
+        assert "indicators.calculate_rsi" in v4_code, "V4 fno_trader must compute RSI"
+        assert "indicators.calculate_adx" in v4_code, "V4 fno_trader must compute ADX"
 
     def test_4_fno_v3_single_timeframe_hypersensitivity(self):
-        """Verify that fno_trader queries only ONE_MINUTE candles with no multi-timeframe confirmation."""
+        """Verify that V3 baseline queried only ONE_MINUTE while V4 fno_trader upgraded to FIVE_MINUTE candles."""
+        with open(BASE_DIR / "trader" / "fno_trader_v3_baseline.py", "r", encoding="utf-8") as f:
+            v3_code = f.read()
         with open(BASE_DIR / "trader" / "fno_trader.py", "r", encoding="utf-8") as f:
-            code = f.read()
+            v4_code = f.read()
 
-        assert '"interval": "ONE_MINUTE"' in code, "fno_trader must query ONE_MINUTE candles"
-        assert '"interval": "FIVE_MINUTE"' not in code, "fno_trader lacks FIVE_MINUTE candle queries"
-        assert '"interval": "FIFTEEN_MINUTE"' not in code, "fno_trader lacks FIFTEEN_MINUTE candle queries"
+        assert '"interval": "ONE_MINUTE"' in v3_code, "V3 baseline queried ONE_MINUTE candles"
+        assert '"interval": "FIVE_MINUTE"' not in v3_code, "V3 baseline lacked FIVE_MINUTE candle queries"
+        assert '"interval": "FIVE_MINUTE"' in v4_code, "V4 fno_trader must query FIVE_MINUTE candles"
 
     def test_5_historical_synthetic_pricing_distortion_proven(self):
         """Verify empirical evidence of synthetic entry (e.g. 220.0) vs real exit price divergence."""
@@ -179,8 +182,15 @@ class TestFnoV4AuditVerification:
                 if entry < 1000.0:
                     assert sl < 1000.0, f"Option SL must be in option premium units (<1000), found spot-level SL {sl} on {sym}"
                     assert tgt < 1000.0, f"Option Target must be in option premium units (<1000), found spot-level Target {tgt} on {sym}"
-                    assert sl < entry, f"Option BUY SL must be below entry price, found SL {sl} >= Entry {entry} on {sym}"
-                    assert tgt > entry, f"Option BUY Target must be above entry price, found Target {tgt} <= Entry {entry} on {sym}"
+                    pos_side = str(p.get("side", "BUY")).upper()
+                    pos_dir = str(p.get("position_direction", "LONG" if pos_side == "BUY" else "SHORT")).upper()
+                    is_short = (pos_side == "SELL") or (pos_dir == "SHORT")
+                    if not is_short:
+                        assert sl < entry, f"Option BUY SL must be below entry price, found SL {sl} >= Entry {entry} on {sym}"
+                        assert tgt > entry, f"Option BUY Target must be above entry price, found Target {tgt} <= Entry {entry} on {sym}"
+                    else:
+                        assert sl > entry, f"Option SELL SL must be above entry price, found SL {sl} <= Entry {entry} on {sym}"
+                        assert tgt < entry, f"Option SELL Target must be below entry price, found Target {tgt} >= Entry {entry} on {sym}"
 
     def test_11_ledger_cash_conservation_and_reconciliation(self):
         """Verify strict accounting conservation across all ledger files."""

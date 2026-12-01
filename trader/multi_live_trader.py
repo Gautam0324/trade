@@ -609,6 +609,11 @@ def run_multi_symbol_trader():
                     if len(cached_candles) >= 10:
                         completed_bars = [[c["timestamp"], c["open"], c["high"], c["low"], c["close"], c["volume"]] for c in cached_candles]
                     else:
+                        if not hasattr(run_multi_symbol_trader, "_last_rest_fetch"):
+                            run_multi_symbol_trader._last_rest_fetch = {}
+                        if run_multi_symbol_trader._last_rest_fetch.get(sym) == current_time_str:
+                            continue
+
                         resp = api.getCandleData({
                             "exchange": exch,
                             "symboltoken": token,
@@ -616,7 +621,8 @@ def run_multi_symbol_trader():
                             "fromdate": f"{today_str} 09:15",
                             "todate": f"{today_str} {current_time_str}"
                         })
-                        time.sleep(0.5)
+                        run_multi_symbol_trader._last_rest_fetch[sym] = current_time_str
+                        time.sleep(0.6)
 
                         if not resp or not resp.get("status") or not resp.get("data"):
                             time.sleep(1.5)

@@ -2749,5 +2749,162 @@
       "symbol": "ZOMATO"
     },
     "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 11:29:15 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 14:10:10 IST",
+    "action": "EMERGENCY_SQUAREOFF_TRIGGERED",
+    "details": {
+      "account": "gautam",
+      "closed_positions": 5
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 14:29:25 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 14:29:25 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 14:30:10 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 14:30:10 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-11-30 14:31:14 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 10:46:56 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 13:38:25 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 13:38:25 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 13:39:47 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 13:39:47 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 14:44:16 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 14:44:16 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 14:45:03 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 14:45:03 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-01 14:58:37 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-01 14:58:41 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
   }
 ]

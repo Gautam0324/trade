@@ -1290,9 +1290,13 @@ def close_account_position(account_id="gautam", symbol_or_id="", exit_price=None
                 xp = ep
 
         # Calculate costs and PnL
+        pos_side = str(pos.get("side", "BUY")).upper()
+        pos_dir = str(pos.get("position_direction", "LONG" if pos_side == "BUY" else "SHORT")).upper()
+        is_short = (pos_side == "SELL") or (pos_dir == "SHORT")
+
         from fno_trader import calculate_option_costs
         if is_option:
-            costs = calculate_option_costs(ep, xp, qty)
+            costs = calculate_option_costs(ep, xp, qty, side=pos_side)
             gross_pnl = costs["gross_pnl"]
             fees = costs["total_fees"]
             net_pnl = costs["net_pnl"]
@@ -1300,7 +1304,7 @@ def close_account_position(account_id="gautam", symbol_or_id="", exit_price=None
             from cost_model import CostModel
             cfg = read_json_file(TRADER_DIR / "config.json", default={})
             cm = CostModel(cfg)
-            res = cm.calculate_roundtrip_cost("BUY", ep, xp, qty, exchange=pos.get("exchange", "NSE"))
+            res = cm.calculate_roundtrip_cost(pos_side, ep, xp, qty, exchange=pos.get("exchange", "NSE"))
             gross_pnl = res["gross_pnl"]
             fees = res["total_costs"]
             net_pnl = res["net_pnl"]
@@ -1310,7 +1314,8 @@ def close_account_position(account_id="gautam", symbol_or_id="", exit_price=None
         trade_record = {
             "id": pos.get("id", f"EXIT-{int(time.time()*1000)}-{sym}"),
             "symbol": sym,
-            "side": pos.get("side", "BUY"),
+            "side": pos_side,
+            "position_direction": pos_dir,
             "qty": qty,
             "quantity": qty,
             "entry_price": ep,
@@ -1327,10 +1332,13 @@ def close_account_position(account_id="gautam", symbol_or_id="", exit_price=None
 
         ledger_data.setdefault("trade_history", []).append(trade_record)
         ledger_data["realized_pnl"] = round(float(ledger_data.get("realized_pnl", 0.0)) + net_pnl, 2)
-        invested_amt = float(pos.get("amount", pos.get("invested", round(ep * qty, 2))))
-        returned_cash = (xp * qty) - fees
+        notional_amt = round(ep * qty, 2)
+        if not is_short:
+            returned_cash = (xp * qty) - fees
+        else:
+            returned_cash = notional_amt + gross_pnl - fees
+        ledger_data["deployed_cash"] = max(0.0, round(float(ledger_data.get("deployed_cash", 0.0)) - notional_amt, 2))
         ledger_data["free_cash"] = round(float(ledger_data.get("free_cash", 1000000.0)) + returned_cash, 2)
-        ledger_data["deployed_cash"] = max(0.0, round(float(ledger_data.get("deployed_cash", 0.0)) - invested_amt, 2))
         ledger_data["last_updated"] = now_str
         return True, trade_record
 

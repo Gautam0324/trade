@@ -154,9 +154,14 @@ def record_trade_entry(symbol, side, qty, price, exchange="NSE", entry_reason="S
         if invested > free_cash:
             return False, f"Insufficient free cash! Available: ₹{free_cash:,.2f}, Needed: ₹{invested:,.2f}"
 
-        # 2. Max open positions check
-        if len(ledger.get("open_positions", [])) >= max_open:
-            return False, f"Maximum open positions reached ({len(ledger['open_positions'])}/{max_open})"
+        # 2. Max open positions check (separate Cash Equity vs F&O options)
+        is_opt_sym = str(symbol).upper().endswith(("CE", "PE"))
+        relevant_open = [
+            p for p in ledger.get("open_positions", [])
+            if bool(p.get("option_type") or str(p.get("symbol", "")).upper().endswith(("CE", "PE"))) == is_opt_sym
+        ]
+        if len(relevant_open) >= max_open:
+            return False, f"Maximum open positions reached ({len(relevant_open)}/{max_open})"
 
         # 3. Max position allocation check
         max_alloc = free_cash * max_pos_pct
@@ -240,15 +245,27 @@ def record_trade_exit(symbol_or_id, exit_price, reason="Exit trigger", exit_qty=
         closing_qty = int(exit_qty) if exit_qty and int(exit_qty) < current_qty else current_qty
 
         entry_price = float(pos["entry_price"])
+        pos_side = str(pos.get("side", "BUY")).upper()
+        pos_dir = str(pos.get("position_direction", "LONG" if pos_side == "BUY" else "SHORT")).upper()
+        is_short = (pos_side == "SELL") or (pos_dir == "SHORT")
+
         portion_invested = round(closing_qty * entry_price, 2)
-        returned = round(closing_qty * exit_price, 2)
-        pnl = round(returned - portion_invested, 2)
+        if is_short:
+            # Short Options / Short Equities:
+            # Profit = (Entry - Exit) * Qty
+            pnl = round((entry_price - exit_price) * closing_qty, 2)
+            returned = round(portion_invested + pnl, 2)
+        else:
+            # Long Options / Long Equities:
+            # Profit = (Exit - Entry) * Qty
+            returned = round(closing_qty * exit_price, 2)
+            pnl = round(returned - portion_invested, 2)
 
         # Mathematical consistency assertion
-        if returned != round(closing_qty * exit_price, 2):
+        if not is_short and returned != round(closing_qty * exit_price, 2):
             return False, "Validation error: returned != round(qty * exit_price, 2)"
-        if pnl != round(returned - portion_invested, 2):
-            return False, "Validation error: pnl != returned - invested"
+        if pnl != round((entry_price - exit_price) * closing_qty if is_short else (returned - portion_invested), 2):
+            return False, "Validation error: pnl formula mismatch"
 
         # Return capital + P&L to free cash
         ledger["deployed_cash"] = round(max(0.0, ledger["deployed_cash"] - portion_invested), 2)
@@ -274,7 +291,10 @@ def record_trade_exit(symbol_or_id, exit_price, reason="Exit trigger", exit_qty=
             "id": pos["id"],
             "legacy_id": pos.get("legacy_id", pos["id"]),
             "symbol": pos["symbol"],
+            "side": pos_side,
+            "position_direction": pos_dir,
             "qty": closing_qty,
+            "quantity": closing_qty,
             "entry_price": entry_price,
             "exit_price": exit_price,
             "date": pos.get("date", today_date),
@@ -286,6 +306,7 @@ def record_trade_exit(symbol_or_id, exit_price, reason="Exit trigger", exit_qty=
             "exit_reason": reason,
             "invested": portion_invested,
             "returned": returned,
+            "gross_pnl": pnl,
             "pnl": pnl,
             "reason": reason
         }

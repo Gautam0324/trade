@@ -14,6 +14,7 @@ from typing import Dict, Any, List, Optional
 import telegram_bot
 from cost_model import CostModel
 from order_manager import OrderManager, OrderState
+from ledger_transaction import locked_ledger_transaction
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ACCOUNTS_PATH = BASE_DIR / "trader" / "accounts.json"
@@ -114,8 +115,8 @@ class MultiAccountManager:
         results = []
 
         for acc_id, acc in self.accounts.items():
-            if acc_id == "gautam":
-                continue  # Handled directly by primary live trader engine
+            if acc_id in ("gautam", "fno"):
+                continue  # Gautam handled by primary trader; fno isolated to F&O desk
 
             # Dedicated Watchlist Filter: Only trade symbols configured for this person!
             if acc.watchlist and symbol.upper() not in acc.watchlist:
@@ -135,20 +136,7 @@ class MultiAccountManager:
                 except Exception:
                     pass
 
-            today_trades = [t for t in acc.trade_history if t.get("date") == today_str or t.get("exit_date") == today_str]
-            total_today_entries = len(today_trades) + len(acc.open_positions)
-            if total_today_entries >= max_trades:
-                print(f"[TRADE BLOCKED - {acc.name}] Daily trade limit reached ({total_today_entries}/{max_trades})")
-                continue
-
-            required_cash = price * base_qty
-            if acc.free_cash < required_cash:
-                print(f"[TRADE BLOCKED - {acc.name}] Insufficient cash for {symbol} (Need Rs {required_cash:,.2f}, have Rs {acc.free_cash:,.2f})")
-                continue
-
-            acc.free_cash = round(acc.free_cash - required_cash, 2)
-            acc.deployed_cash = round(acc.deployed_cash + required_cash, 2)
-
+            required_cash = round(price * base_qty, 2)
             order_id = f"ORD-{acc_id[:3].upper()}-{int(time.time() * 1000)}-{symbol}"
             pos_id = f"POS-{acc_id[:3].upper()}-{int(time.time() * 1000)}-{symbol}"
 
@@ -160,6 +148,8 @@ class MultiAccountManager:
                 "quantity": base_qty,
                 "qty": base_qty,
                 "entry_price": price,
+                "amount": required_cash,
+                "invested": required_cash,
                 "sl_price": stop_loss,
                 "target_price": target_price,
                 "strategy_name": strategy_name,
@@ -167,8 +157,29 @@ class MultiAccountManager:
                 "status": "OPEN"
             }
 
+            def _apply_entry(led_data):
+                today_trades = [t for t in led_data.get("trade_history", []) if t.get("date") == today_str or t.get("exit_date") == today_str]
+                acc_open = led_data.get("open_positions", [])
+                if any(p.get("symbol") == symbol for p in acc_open):
+                    return False
+                if len(today_trades) + len(acc_open) >= max_trades:
+                    print(f"[TRADE BLOCKED - {acc.name}] Daily trade limit reached ({len(today_trades) + len(acc_open)}/{max_trades})")
+                    return False
+                cur_free = float(led_data.get("free_cash", acc.capital))
+                if cur_free < required_cash:
+                    print(f"[TRADE BLOCKED - {acc.name}] Insufficient cash for {symbol} (Need Rs {required_cash:,.2f}, have Rs {cur_free:,.2f})")
+                    return False
+                acc_open.append(pos_record)
+                led_data["open_positions"] = acc_open
+                led_data["deployed_cash"] = round(float(led_data.get("deployed_cash", 0.0)) + required_cash, 2)
+                led_data["free_cash"] = round(cur_free - required_cash, 2)
+                led_data["last_updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S IST")
+                return True
+
+            if not locked_ledger_transaction(acc.ledger_file, _apply_entry):
+                continue
+
             acc.open_positions[symbol] = pos_record
-            acc.save_ledger()
 
             # Send targeted Telegram message ONLY to this user
             msg = (
@@ -196,63 +207,74 @@ class MultiAccountManager:
         results = []
 
         for acc_id, acc in self.accounts.items():
-            if acc_id == "gautam":
-                continue  # Handled directly by primary live trader engine
+            if acc_id in ("gautam", "fno"):
+                continue  # Gautam handled by primary trader; fno isolated to F&O desk
 
-            pos = acc.open_positions.pop(symbol, None)
-            if not pos:
+            res_holder = {}
+            def _apply_exit(led_data):
+                open_list = led_data.get("open_positions", [])
+                pos_idx = next((i for i, p in enumerate(open_list) if p.get("symbol") == symbol), None)
+                if pos_idx is None:
+                    return None
+                pos = open_list.pop(pos_idx)
+                side = str(pos.get("side", "BUY")).upper()
+                qty = int(pos.get("quantity", pos.get("qty", 1)))
+                entry_price = float(pos.get("entry_price", exit_price))
+                is_short = (side == "SELL")
+
+                roundtrip = self.cost_model.calculate_roundtrip_cost(
+                    entry_side=side,
+                    entry_price=entry_price,
+                    exit_price=exit_price,
+                    qty=qty,
+                    exchange=exchange
+                )
+                gross_pnl = roundtrip["gross_pnl"]
+                fees = roundtrip["total_costs"]
+                net_pnl = roundtrip["net_pnl"]
+
+                trade_record = {
+                    "id": pos.get("id", f"POS-{int(time.time()*1000)}-{symbol}"),
+                    "symbol": symbol,
+                    "side": side,
+                    "qty": qty,
+                    "quantity": qty,
+                    "entry_price": entry_price,
+                    "exit_price": exit_price,
+                    "entry_time": pos.get("entry_time", ""),
+                    "exit_time": time.strftime("%H:%M:%S IST"),
+                    "gross_pnl": round(gross_pnl, 2),
+                    "fees": round(fees, 2),
+                    "pnl": round(net_pnl, 2),
+                    "reason": exit_reason,
+                    "date": time.strftime("%Y-%m-%d"),
+                    "exit_date": time.strftime("%Y-%m-%d")
+                }
+
+                led_data.setdefault("trade_history", []).append(trade_record)
+                led_data["open_positions"] = open_list
+                notional_amt = round(entry_price * qty, 2)
+                init_cap = float(led_data.get("initial_capital", led_data.get("starting_capital", acc.capital)))
+                new_realized = round(float(led_data.get("realized_pnl", 0.0)) + net_pnl, 2)
+                new_deployed = round(sum(float(p.get("entry_price", 0.0)) * float(p.get("qty", p.get("quantity", 0))) for p in open_list), 2)
+                led_data["realized_pnl"] = new_realized
+                led_data["deployed_cash"] = new_deployed
+                led_data["free_cash"] = round(init_cap + new_realized - new_deployed, 2)
+                led_data["last_updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S IST")
+                res_holder["trade"] = trade_record
+                res_holder["net_pnl"] = net_pnl
+                res_holder["side"] = side
+                res_holder["realized_pnl"] = new_realized
+                return trade_record
+
+            trade_record = locked_ledger_transaction(acc.ledger_file, _apply_exit)
+            if not trade_record:
                 continue
 
-            side = pos["side"]
-            qty = pos["quantity"]
-            entry_price = pos["entry_price"]
-
-            roundtrip = self.cost_model.calculate_roundtrip_cost(
-                entry_side=side,
-                entry_price=entry_price,
-                exit_price=exit_price,
-                qty=qty,
-                exchange=exchange
-            )
-
-            gross_pnl = roundtrip["gross_pnl"]
-            fees = roundtrip["total_costs"]
-            net_pnl = roundtrip["net_pnl"]
-
-            trade_record = {
-                "id": pos["id"],
-                "symbol": symbol,
-                "side": side,
-                "qty": qty,
-                "quantity": qty,
-                "entry_price": entry_price,
-                "exit_price": exit_price,
-                "entry_time": pos["entry_time"],
-                "exit_time": time.strftime("%H:%M:%S IST"),
-                "gross_pnl": round(gross_pnl, 2),
-                "fees": round(fees, 2),
-                "pnl": round(net_pnl, 2),
-                "reason": exit_reason,
-                "date": time.strftime("%Y-%m-%d"),
-                "exit_date": time.strftime("%Y-%m-%d")
-            }
-
-            # Update account ledger trade history
-            try:
-                led_data = {}
-                if acc.ledger_file.exists():
-                    with open(acc.ledger_file, "r", encoding="utf-8") as lf:
-                        led_data = json.load(lf)
-                th = led_data.setdefault("trade_history", [])
-                th.append(trade_record)
-                led_data["open_positions"] = list(acc.open_positions.values())
-                led_data["realized_pnl"] = round(float(led_data.get("realized_pnl", 0.0)) + net_pnl, 2)
-                led_data["free_cash"] = round(float(led_data.get("free_cash", acc.capital)) + net_pnl, 2)
-
-                with open(acc.ledger_file, "w", encoding="utf-8") as lf:
-                    json.dump(led_data, lf, indent=2)
-            except Exception as le:
-                print(f"[ACCOUNT {acc.name}] Trade history record error: {le}")
+            acc.open_positions.pop(symbol, None)
+            net_pnl = res_holder["net_pnl"]
+            side = res_holder["side"]
+            new_realized = res_holder["realized_pnl"]
 
             pnl_emoji = "🟢" if net_pnl >= 0 else "🔴"
             exit_msg = (
@@ -261,7 +283,7 @@ class MultiAccountManager:
                 f"🏁 <b>Exit Price:</b> ₹{exit_price:.2f}\n"
                 f"💡 <b>Reason:</b> {exit_reason}\n"
                 f"💵 <b>Net P&L:</b> ₹{net_pnl:+,.2f}\n"
-                f"📊 <b>Realized Today:</b> ₹{led_data.get('realized_pnl', 0.0):+,.2f}"
+                f"📊 <b>Realized Today:</b> ₹{new_realized:+,.2f}"
             )
             acc.send_telegram(exit_msg)
             results.append({"account": acc.name, "trade": trade_record})

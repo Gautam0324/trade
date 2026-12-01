@@ -293,6 +293,19 @@ class RiskEngine:
         ]
         daily_realized_loss = sum(float(t.get("pnl", 0.0)) for t in today_trades)
 
+        # Separate Cash Equity vs F&O Option positions so F&O trades don't starve Equity signals
+        is_option_order = bool(str(symbol).upper().endswith(("CE", "PE")))
+        def _is_option_pos(p):
+            s = str(p.get("symbol", "")).upper()
+            return bool(p.get("option_type") or s.endswith("CE") or s.endswith("PE"))
+
+        relevant_open_positions = [
+            p for p in open_positions if _is_option_pos(p) == is_option_order
+        ]
+        relevant_today_trades = [
+            t for t in today_trades if _is_option_pos(t) == is_option_order
+        ]
+
         # Unrealized PnL calculation
         unrealized_pnl = 0.0
         if current_quotes:
@@ -306,11 +319,11 @@ class RiskEngine:
                     pnl = (curr_p - ent_p) * q if pos_side == "BUY" else (ent_p - curr_p) * q
                     unrealized_pnl += pnl
 
-        existing_symbols = [p.get("symbol") for p in open_positions]
+        existing_symbols = [p.get("symbol") for p in relevant_open_positions]
 
         orders_list = ledger.get("orders", [])
         today_orders = [o for o in orders_list if str(o.get("created_at", "")).startswith(today_str)]
-        today_orders_count = max(len(today_orders), len(today_trades))
+        today_orders_count = max(len(today_orders), len(relevant_today_trades))
 
         return self.evaluate_order_risk(
             symbol=symbol,
@@ -320,8 +333,8 @@ class RiskEngine:
             target_price=target_price,
             available_cash=free_cash,
             daily_realized_loss=daily_realized_loss,
-            current_trades_count=len(today_trades) + len(open_positions),
-            current_open_positions_count=len(open_positions),
+            current_trades_count=len(relevant_today_trades) + len(relevant_open_positions),
+            current_open_positions_count=len(relevant_open_positions),
             unrealized_loss=min(0.0, unrealized_pnl),
             existing_symbols=existing_symbols,
             today_orders_count=today_orders_count,

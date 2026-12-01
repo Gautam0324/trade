@@ -209,23 +209,22 @@ def resolve_atm_contract(underlying: str, spot_price: float, option_type: str = 
         "exchange": best.get("exch_seg", "NFO")
     }
 
-def calculate_option_costs(buy_price: float, sell_price: float, qty: int, side: str = "BUY"):
+def calculate_option_costs(entry_price: float, exit_price: float, qty: int, side: str = "BUY"):
     """
     Authoritative Indian Regulatory Cost Model for Equity/Index Options via OptionsPnLEngine:
     Supports both BUY (entry buy, exit sell) and SELL (entry sell, exit buy).
+    Always accepts (entry_price, exit_price, qty, side).
     """
     side_clean = side.upper()
-    entry_p = buy_price if side_clean == "BUY" else sell_price
-    exit_p = sell_price if side_clean == "BUY" else buy_price
     breakdown = OptionsPnLEngine.calculate_pnl(
         symbol="OPT-CONTRACT",
         side=side_clean,
-        entry_price=entry_p,
-        current_or_exit_price=exit_p,
+        entry_price=entry_price,
+        current_or_exit_price=exit_price,
         qty=qty,
         is_closed=True
     )
-    fees_dict = OptionsPnLEngine.calculate_statutory_fees(side_clean, entry_p, exit_p, qty)
+    fees_dict = OptionsPnLEngine.calculate_statutory_fees(side_clean, entry_price, exit_price, qty)
     return {
         "gross_pnl": breakdown.gross_pnl,
         "total_fees": breakdown.total_fees,
@@ -524,9 +523,15 @@ def broadcast_option_entry_to_accounts(pos_record: dict, investment: float):
             if not any(p.get("symbol") == pos_record["symbol"] for p in open_positions):
                 user_pos = dict(pos_record)
                 user_pos["id"] = f"OPT-{acc_id[:3].upper()}-{int(time.time()*1000)}-{pos_record['symbol']}"
+                notional_amt = round(float(pos_record.get("entry_price", 0.0)) * float(pos_record.get("qty", 0)), 2)
+                user_pos["amount"] = notional_amt
+                user_pos["invested"] = notional_amt
                 open_positions.append(user_pos)
-                led_data["free_cash"] = round(cur_free - investment, 2)
-                led_data["deployed_cash"] = round(float(led_data.get("deployed_cash", 0.0)) + investment, 2)
+                init_cap = float(led_data.get("initial_capital", led_data.get("starting_capital", acc_info.get("capital", 1000000.0))))
+                real_pnl = float(led_data.get("realized_pnl", 0.0))
+                new_deployed = round(sum(float(p.get("entry_price", 0.0)) * float(p.get("qty", p.get("quantity", 0))) for p in open_positions), 2)
+                led_data["deployed_cash"] = new_deployed
+                led_data["free_cash"] = round(init_cap + real_pnl - new_deployed, 2)
                 led_data["last_updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S IST")
                 print(f"[F&O {user_name}] Position recorded in {ledger_fname}")
                 return True
@@ -618,16 +623,12 @@ def broadcast_option_exit_to_accounts(opt_sym: str, exit_price: float, reason: s
 
             th = led_data.setdefault("trade_history", [])
             th.append(trade_record)
-            led_data["realized_pnl"] = round(float(led_data.get("realized_pnl", 0.0)) + net_pnl, 2)
-            
-            deployed_amount = float(pos.get("amount", pos.get("invested", entry_p * qty)))
-            if not is_short:
-                returned_cash = (exit_price * qty) - fees
-            else:
-                returned_cash = deployed_amount + gross_pnl - fees
-
-            led_data["free_cash"] = round(float(led_data.get("free_cash", acc_info.get("capital", 1000000.0))) + returned_cash, 2)
-            led_data["deployed_cash"] = max(0.0, round(float(led_data.get("deployed_cash", 0.0)) - deployed_amount, 2))
+            init_cap = float(led_data.get("initial_capital", led_data.get("starting_capital", acc_info.get("capital", 1000000.0))))
+            new_realized = round(float(led_data.get("realized_pnl", 0.0)) + net_pnl, 2)
+            new_deployed = round(sum(float(p.get("entry_price", 0.0)) * float(p.get("qty", p.get("quantity", 0))) for p in open_positions), 2)
+            led_data["realized_pnl"] = new_realized
+            led_data["deployed_cash"] = new_deployed
+            led_data["free_cash"] = round(init_cap + new_realized - new_deployed, 2)
             led_data["last_updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S IST")
             print(f"[F&O {user_name}] Exit recorded in {ledger_fname} | Net: Rs {net_pnl:+.2f}")
             return trade_record
@@ -846,76 +847,150 @@ class FnoOptionsTrader:
                         for sym in list(self.open_positions.keys()):
                             self.exit_position(sym, "EOD Mandatory Square-Off (15:20 IST reached)")
 
+                if not hasattr(self, "_candle_5m_cache"):
+                    self._candle_5m_cache = {}
+                if not hasattr(self, "_last_eval_5m_bar"):
+                    self._last_eval_5m_bar = {}
+                if not hasattr(self, "_benchmark_5m_cache"):
+                    self._benchmark_5m_cache = None
+
+                # Current 5-minute bar boundary (e.g. 13:25 -> '2026-12-01T13:25')
+                m5 = (now_dt.minute // 5) * 5
+                cur_5m_bucket = f"{today_str}T{now_dt.hour:02d}:{m5:02d}"
+                lookback_start = (now_dt - datetime.timedelta(days=5)).strftime("%Y-%m-%d") + " 09:15"
+
+                # Evaluate broader market NIFTY 50 bias once per 5m bar to avoid counter-trend PE/CE mistakes
+                benchmark_bias = "NEUTRAL"
+                if self._benchmark_5m_cache and self._benchmark_5m_cache[0] == cur_5m_bucket:
+                    benchmark_bias = self._benchmark_5m_cache[1]
+                else:
+                    try:
+                        n_resp = self.api.getCandleData({
+                            "exchange": "NSE",
+                            "symboltoken": "99926000",
+                            "interval": "FIVE_MINUTE",
+                            "fromdate": lookback_start,
+                            "todate": f"{today_str} {time_str}"
+                        })
+                        if n_resp and n_resp.get("status") and n_resp.get("data"):
+                            n_comp = [b for b in n_resp["data"] if b[0][:16] < cur_5m_bucket]
+                            if len(n_comp) >= 21:
+                                n_closes = [float(b[4]) for b in n_comp]
+                                n_highs = [float(b[2]) for b in n_comp]
+                                n_lows = [float(b[3]) for b in n_comp]
+                                n_spot = n_closes[-1]
+                                n_today = [b for b in n_comp if b[0].startswith(today_str)]
+                                n_open = float(n_today[0][1]) if n_today else float(n_comp[0][1])
+                                n_ema20 = indicators.calculate_ema(n_closes, 20)[-1]
+                                n_st = indicators.calculate_supertrend(n_highs, n_lows, n_closes, 10, 3.0)["direction"][-1]
+                                if n_spot >= n_open and n_spot >= n_ema20 and n_st == 1:
+                                    benchmark_bias = "BULLISH"
+                                elif n_spot < n_open and n_spot < n_ema20 and n_st == -1:
+                                    benchmark_bias = "BEARISH"
+                        self._benchmark_5m_cache = (cur_5m_bucket, benchmark_bias)
+                    except Exception:
+                        pass
+
                 for idx_info in INDICES:
                     uname = idx_info["name"]
                     sym = idx_info["symbol"]
                     token = idx_info["token"]
 
-                    time.sleep(4.0)  # Rate-limit safety spacing between indices
-
-                    resp = None
-                    for attempt in range(3):
-                        try:
-                            resp = self.api.getCandleData({
-                                "exchange": idx_info.get("exchange", "NSE"),
-                                "symboltoken": token,
-                                "interval": "ONE_MINUTE",
-                                "fromdate": f"{today_str} 09:15",
-                                "todate": f"{today_str} {time_str}"
-                            })
-                            if resp and resp.get("status") and resp.get("data"):
-                                break
-                            time.sleep(2.5)
-                        except Exception as ce:
-                            err_str = str(ce).lower()
-                            if "access rate" in err_str or "rate" in err_str:
-                                time.sleep(3.5)
-                            elif attempt < 2:
+                    cached_tuple = self._candle_5m_cache.get(uname)
+                    if cached_tuple and cached_tuple[0] == cur_5m_bucket:
+                        bars = cached_tuple[1]
+                    else:
+                        time.sleep(2.5)  # Rate-limit safety spacing only on live API fetches
+                        resp = None
+                        for attempt in range(3):
+                            try:
+                                resp = self.api.getCandleData({
+                                    "exchange": idx_info.get("exchange", "NSE"),
+                                    "symboltoken": token,
+                                    "interval": "FIVE_MINUTE",
+                                    "fromdate": lookback_start,
+                                    "todate": f"{today_str} {time_str}"
+                                })
+                                if resp and resp.get("status") and resp.get("data"):
+                                    break
                                 time.sleep(2.5)
-                            else:
-                                print(f"[CANDLE FETCH RETRY] {sym}: {ce}")
+                            except Exception as ce:
+                                err_str = str(ce).lower()
+                                if "access rate" in err_str or "rate" in err_str:
+                                    time.sleep(4.0)
+                                elif attempt < 2:
+                                    time.sleep(2.5)
+                                else:
+                                    print(f"[CANDLE FETCH RETRY] {sym}: {ce}")
 
-                    if not resp or not resp.get("status") or not resp.get("data"):
+                        if not resp or not resp.get("status") or not resp.get("data"):
+                            continue
+                        bars = resp["data"]
+                        self._candle_5m_cache[uname] = (cur_5m_bucket, bars)
+
+                    if len(bars) < 35:
                         continue
 
-                    bars = resp["data"]
-                    if len(bars) < 20:
-                        continue
-
-                    # Completed bars only (exclude current minute)
-                    completed = [b for b in bars if b[0].split("T")[1][:5] < time_str]
-                    if len(completed) < 15:
+                    # Completed 5-minute bars only (exclude current forming 5m bar)
+                    completed = [b for b in bars if b[0][:16] < cur_5m_bucket]
+                    if len(completed) < 34:
                         continue
 
                     latest_bar = completed[-1]
+                    bar_ts = latest_bar[0][:16]
                     bar_time = latest_bar[0].split("T")[1][:5]
                     closes = [float(b[4]) for b in completed]
                     highs = [float(b[2]) for b in completed]
                     lows = [float(b[3]) for b in completed]
+                    volumes = [float(b[5]) if len(b) > 5 else 0.0 for b in completed]
                     spot_c = closes[-1]
-                    day_open = float(completed[0][1])  # 09:15 session open price
 
-                    # Indicators
+                    # Today's 09:15 session open price and previous day close
+                    today_bars = [b for b in completed if b[0].startswith(today_str)]
+                    prior_bars = [b for b in completed if not b[0].startswith(today_str)]
+                    day_open = float(today_bars[0][1]) if today_bars else float(completed[0][1])
+                    prev_close = float(prior_bars[-1][4]) if prior_bars else None
+
+                    # Indicators on 5-minute completed candles
                     ema5 = indicators.calculate_ema(closes, 5)[-1]
                     ema9 = indicators.calculate_ema(closes, 9)[-1]
                     ema33 = indicators.calculate_ema(closes, 33)[-1]
                     st_data = indicators.calculate_supertrend(highs, lows, closes, 10, 3.0)
                     st_dir = st_data["direction"][-1] if (st_data and len(st_data.get("direction", [])) > 0) else 0
 
-                    # Market Regime Direction Guard (Strictly prevents taking counter-trend trades like PEs in Bull Run)
-                    is_bull_trend = (spot_c >= day_open) and (spot_c >= ema33)
-                    is_bear_trend = (spot_c < day_open) and (spot_c < ema33)
+                    # Session VWAP, ADX (+DI/-DI), RSI
+                    vwap_val = None
+                    if today_bars and sum(float(b[5]) if len(b) > 5 else 0.0 for b in today_bars) > 0:
+                        t_highs = [float(b[2]) for b in today_bars]
+                        t_lows = [float(b[3]) for b in today_bars]
+                        t_closes = [float(b[4]) for b in today_bars]
+                        t_vols = [float(b[5]) if len(b) > 5 else 0.0 for b in today_bars]
+                        vwap_list = indicators.calculate_vwap(t_highs, t_lows, t_closes, t_vols)
+                        vwap_val = vwap_list[-1] if vwap_list else None
 
-                    print(f"[F&O {bar_time}] {sym:12s} Spot: Rs {spot_c:8.2f} (Open: {day_open:.1f}) | ST: {st_dir:+d} | Bull:{is_bull_trend} Bear:{is_bear_trend} | EMA5: {ema5:.1f} | EMA9: {ema9:.1f}")
+                    adx_res = indicators.calculate_adx(highs, lows, closes, 14)
+                    adx_val = adx_res["adx"][-1] if adx_res and adx_res.get("adx") else None
+                    plus_di_val = adx_res["plus_di"][-1] if adx_res and adx_res.get("plus_di") else None
+                    minus_di_val = adx_res["minus_di"][-1] if adx_res and adx_res.get("minus_di") else None
+                    rsi_list = indicators.calculate_rsi(closes, 14)
+                    rsi_val = rsi_list[-1] if rsi_list else None
 
-                    # Manage Open Positions for this underlying
+                    is_new_5m_bar = (self._last_eval_5m_bar.get(uname) != bar_ts)
+                    if is_new_5m_bar:
+                        self._last_eval_5m_bar[uname] = bar_ts
+                        vwap_str = f"{vwap_val:.1f}" if vwap_val else "N/A"
+                        adx_str = f"{adx_val:.1f}" if adx_val else "N/A"
+                        rsi_str = f"{rsi_val:.1f}" if rsi_val else "N/A"
+                        print(f"[F&O 5m {bar_time}] {sym:12s} Spot: Rs {spot_c:8.2f} (Open: {day_open:.1f}, VWAP: {vwap_str}) | ST: {st_dir:+d} | ADX: {adx_str} | RSI: {rsi_str} | NIFTY: {benchmark_bias}")
+
+                    # Manage Open Positions continuously on every loop using real-time LTP quotes
                     for open_sym, pos in list(self.open_positions.items()):
                         if pos.get("underlying") == uname:
                             self.evaluate_option_exit(pos, spot_c, st_dir)
 
-                    # Signal Evaluation (between 09:30 and 15:10)
+                    # Signal Evaluation ONLY on freshly closed 5-minute bar (between 09:30 and 15:10)
                     has_open = any(p.get("underlying") == uname for p in self.open_positions.values())
-                    if not has_open and "09:30" <= bar_time < "15:10":
+                    if is_new_5m_bar and not has_open and "09:30" <= time_str < "15:10":
                         if len(self.open_positions) >= MAX_CONCURRENT_POSITIONS:
                             print(f"[F&O RISK GUARD] Max concurrent positions ({MAX_CONCURRENT_POSITIONS}) reached across desk. Skipping entry on {uname}.")
                             continue
@@ -942,7 +1017,14 @@ class FnoOptionsTrader:
                             iv_rank=None,
                             call_wall=call_wall,
                             put_wall=put_wall,
-                            oi_pcr=pcr
+                            oi_pcr=pcr,
+                            vwap=vwap_val,
+                            adx=adx_val,
+                            plus_di=plus_di_val,
+                            minus_di=minus_di_val,
+                            rsi=rsi_val,
+                            prev_close=prev_close,
+                            benchmark_bias=benchmark_bias
                         )
 
                         if sig.should_trade:
@@ -1234,6 +1316,12 @@ class FnoOptionsTrader:
         is_spread = bool(contract.get("strategy", "").endswith("SPREAD"))
         hedge_k = float(contract.get("short_leg", {}).get("strike", 0.0)) if is_spread else None
 
+        blocked_extra_margin = sum(
+            max(0.0, float(p.get("required_margin", 0.0)) - (float(p.get("qty", 0)) * float(p.get("entry_price", 0.0))))
+            for p in self.open_positions.values()
+        )
+        effective_free_cash = max(0.0, round(self.free_cash - blocked_extra_margin, 2))
+
         can_margin, margin_reason, margin_meta = OptionMarginCalculator.validate_order_margin(
             action=action_clean,
             option_type=option_type,
@@ -1242,7 +1330,7 @@ class FnoOptionsTrader:
             spot_price=spot_price,
             premium=premium,
             qty=qty,
-            free_cash=self.free_cash,
+            free_cash=effective_free_cash,
             allow_naked_selling=ALLOW_NAKED_OPTION_SELLING,
             is_spread=is_spread,
             hedge_strike=hedge_k
@@ -1254,7 +1342,8 @@ class FnoOptionsTrader:
             print(f"[F&O BLOCKED] {margin_reason}")
             return
 
-        deployed_amount = margin_meta["total_funds_needed"]
+        margin_needed = margin_meta["total_funds_needed"]
+        notional_amt = round(premium * qty, 2)
 
         # Risk Management: Stop Loss and Target
         # For LONG (BUY): SL below entry (-15%), Target above entry (+30%)
@@ -1300,7 +1389,7 @@ class FnoOptionsTrader:
                 else:
                     sl_price = round(premium * (1.0 + STOP_LOSS_PCT), 2)
                     tgt_price = round(max(1.0, premium * (1.0 - TARGET_PCT)), 2)
-                print(f"[LIVE F&O FILL RECONCILED] Fill Price: Rs {premium:.2f} | Deployed: Rs {deployed_amount}")
+                print(f"[LIVE F&O FILL RECONCILED] Fill Price: Rs {premium:.2f} | Margin: Rs {margin_needed:,.2f}")
 
             # Immediately dispatch Terminal-Level Stop-Loss Order
             # For LONG, SL order is SELL. For SHORT, SL order is BUY.
@@ -1318,6 +1407,7 @@ class FnoOptionsTrader:
                 broker_sl_order_id = sl_res.get("order_id")
                 print(f"[LIVE F&O SL PLACED AT BROKER] SL Order ID: {broker_sl_order_id} ({opposite_side}) @ Trigger Rs {sl_price:.2f}")
 
+        notional_amt = round(premium * qty, 2)
         fill_id = generate_fill_id(opt_sym, prefix=f"FILL-{action_clean}")
         pos_record = {
             "id": fill_id,
@@ -1340,8 +1430,8 @@ class FnoOptionsTrader:
             "entry_price": premium,
             "current_price": premium,
             "peak_price": premium,
-            "amount": deployed_amount,
-            "invested": deployed_amount,
+            "amount": notional_amt,
+            "invested": notional_amt,
             "required_margin": margin_meta.get("margin_required", 0.0),
             "margin_type": margin_meta.get("margin_type", "CASH_PREMIUM"),
             "sl_price": sl_price,
@@ -1372,7 +1462,7 @@ class FnoOptionsTrader:
         }
 
         self.open_positions[opt_sym] = pos_record
-        self.free_cash -= deployed_amount
+        self.free_cash -= notional_amt
 
         # Update persistent order manager if active
         if order_id and hasattr(self, "order_manager") and self.order_manager:
@@ -1390,15 +1480,15 @@ class FnoOptionsTrader:
             f"📊 <b>Underlying Spot:</b> ₹{spot_price:,.2f} ({contract['underlying']})\n"
             f"💰 <b>Execution Premium:</b> ₹{premium:.2f}\n"
             f"📦 <b>Lot Size:</b> {qty} Shares\n"
-            f"💵 <b>Deployed Funds:</b> ₹{deployed_amount:,.2f} ({margin_meta.get('margin_type')})\n"
+            f"💵 <b>Margin / Exposure:</b> ₹{margin_needed:,.2f} ({margin_meta.get('margin_type')})\n"
             f"🛑 <b>Stop-Loss (15%):</b> ₹{sl_price:.2f}\n"
             f"🏁 <b>Target (30%):</b> ₹{tgt_price:.2f}\n"
             f"🧠 <b>Strategy Reason:</b> {reason}"
         )
         self.send_telegram(msg)
-        print(f"[F&O ENTRY] {action_clean} {qty} {opt_sym} @ Rs {premium:.2f} | Deployed: Rs {deployed_amount:,.2f}")
+        print(f"[F&O ENTRY] {action_clean} {qty} {opt_sym} @ Rs {premium:.2f} | Margin: Rs {margin_needed:,.2f}")
         # Broadcast F&O Entry to all active accounts (Gautam, Himanshu, Prateek)
-        broadcast_option_entry_to_accounts(pos_record, deployed_amount)
+        broadcast_option_entry_to_accounts(pos_record, margin_needed)
 
     def evaluate_option_exit(self, pos: dict, current_spot: float, st_dir: int):
         opt_sym = pos["symbol"]
@@ -1600,11 +1690,11 @@ class FnoOptionsTrader:
         fees = costs["total_fees"]
         gross_pnl = costs["gross_pnl"]
 
-        deployed_amount = float(pos.get("amount", pos.get("invested", entry_p * qty)))
+        notional_amt = round(entry_p * qty, 2)
         if not is_short:
             returned_cash = (confirmed_exit_price * qty) - fees
         else:
-            returned_cash = deployed_amount + gross_pnl - fees
+            returned_cash = notional_amt + gross_pnl - fees
 
         self.free_cash += returned_cash
         self.realized_pnl += net_pnl

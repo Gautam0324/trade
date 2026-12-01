@@ -322,6 +322,139 @@ class TestFnoV4BuySellEngine(unittest.TestCase):
         self.assertFalse(sig.should_trade)
         self.assertIn("Counter-trend trade blocked", sig.reason)
 
+    def test_calculate_option_costs_sell_side_no_swap_bug(self):
+        """Regression: calculate_option_costs(entry, exit, qty, side='SELL') must NOT swap entry and exit."""
+        from trader.fno_trader import calculate_option_costs
+        # Short SL Hit: Entry 26.25, Exit 30.70, Qty 650 -> Gross Loss = -2892.50
+        loss_res = calculate_option_costs(26.25, 30.70, 650, side="SELL")
+        self.assertEqual(loss_res["gross_pnl"], -2892.50)
+        self.assertLess(loss_res["net_pnl"], -2892.50)
+
+        # Short Target Hit: Entry 91.95, Exit 70.80, Qty 175 -> Gross Profit = +3701.25
+        win_res = calculate_option_costs(91.95, 70.80, 175, side="SELL")
+        self.assertEqual(win_res["gross_pnl"], 3701.25)
+        self.assertGreater(win_res["net_pnl"], 3600.0)
+
+    def test_equity_risk_engine_not_blocked_by_open_fno_options(self):
+        """Regression: Open F&O options must NOT starve Cash Equity max_open_positions (3)."""
+        from trader.risk_engine import RiskEngine
+        re_eng = RiskEngine({"budget": 1000000.0, "max_open_positions": 3})
+        fake_ledger = {
+            "starting_capital": 1000000.0,
+            "free_cash": 900000.0,
+            "deployed_cash": 60000.0,
+            "realized_pnl": 0.0,
+            "open_positions": [
+                {"symbol": "BSE26DEC4150CE", "option_type": "CE", "qty": 200, "entry_price": 100.0, "side": "BUY"},
+                {"symbol": "AXISBANK29DEC261420CE", "option_type": "CE", "qty": 625, "entry_price": 36.0, "side": "BUY"},
+                {"symbol": "RELIANCE29DEC261380CE", "option_type": "CE", "qty": 500, "entry_price": 40.0, "side": "BUY"},
+            ],
+            "trade_history": []
+        }
+        res = re_eng.evaluate_from_ledger(
+            ledger=fake_ledger,
+            symbol="TCS",
+            side="BUY",
+            entry_price=2590.0,
+            stop_loss=2570.0,
+            target_price=2620.0
+        )
+        self.assertTrue(res["passed"], f"Expected Equity BUY to pass despite 3 F&O positions, got: {res['reasons']}")
+
+    def test_weak_call_wall_sell_ce_blocked_without_ema_alignment(self):
+        """Regression: Call Wall Sell CE requires st_dir == -1 AND ema5 < ema9."""
+        sig = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=860.0,
+            day_open=865.0,
+            st_dir=-1,
+            ema5=862.0,    # EMA5 >= EMA9 (not aligned bearish)
+            ema9=861.0,
+            ema33=864.0,
+            trading_mode="BUY_AND_SELL",
+            call_wall=870.0
+        )
+        self.assertFalse(sig.should_trade)
+
+    def test_nifty_bull_run_blocks_stock_put_buying(self):
+        """Directional intelligence: Broader NIFTY 50 Bull Run vetoes BUY PE on minor stock dip."""
+        sig = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=1140.0,
+            day_open=1145.0,
+            st_dir=-1,
+            ema5=1141.0,
+            ema9=1143.0,
+            ema33=1146.0,
+            trading_mode="BUY_AND_SELL",
+            vwap=1144.0,
+            adx=24.0,
+            plus_di=14.0,
+            minus_di=28.0,
+            rsi=42.0,
+            prev_close=1142.0,
+            benchmark_bias="BULLISH"
+        )
+        self.assertFalse(sig.should_trade)
+        self.assertIn("NIFTY 50 is in Bull Run", sig.reason)
+
+    def test_low_adx_chop_blocks_option_buying(self):
+        """Directional intelligence: Sideways low-ADX (<18) market blocks BUY CE / BUY PE and favors SELL or NO_TRADE."""
+        # In BUY_ONLY mode, low ADX (<18) blocks option buying completely
+        sig_buy_only = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=24550.0,
+            day_open=24500.0,
+            st_dir=1,
+            ema5=24545.0,
+            ema9=24535.0,
+            ema33=24510.0,
+            trading_mode="BUY_ONLY",
+            vwap=24520.0,
+            adx=13.5,
+            plus_di=20.0,
+            minus_di=18.0,
+            rsi=58.0,
+            benchmark_bias="BULLISH"
+        )
+        self.assertFalse(sig_buy_only.should_trade)
+        self.assertIn("Sideways market", sig_buy_only.reason)
+
+        # In BUY_AND_SELL mode, low ADX avoids option buying (never emits BUY) and switches to SELL PE
+        sig_dual = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=24550.0,
+            day_open=24500.0,
+            st_dir=1,
+            ema5=24545.0,
+            ema9=24535.0,
+            ema33=24510.0,
+            trading_mode="BUY_AND_SELL",
+            vwap=24520.0,
+            adx=13.5,
+            plus_di=20.0,
+            minus_di=18.0,
+            rsi=58.0,
+            benchmark_bias="BULLISH"
+        )
+        self.assertNotEqual(sig_dual.action, "BUY")
+        self.assertEqual(sig_dual.strategy_name, "SELL_PE")
+
+    def test_below_vwap_blocks_buy_ce(self):
+        """Directional intelligence: Price below VWAP blocks BUY CE even on brief bounce."""
+        sig = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=1375.0,
+            day_open=1370.0,
+            st_dir=1,
+            ema5=1374.0,
+            ema9=1372.0,
+            ema33=1368.0,
+            trading_mode="BUY_AND_SELL",
+            vwap=1382.0,  # Spot is below institutional VWAP
+            adx=25.0,
+            plus_di=28.0,
+            minus_di=14.0,
+            rsi=58.0,
+            benchmark_bias="BULLISH"
+        )
+        self.assertFalse(sig.should_trade)
+
 
 if __name__ == "__main__":
     unittest.main()
