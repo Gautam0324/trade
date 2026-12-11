@@ -257,5 +257,27 @@ class TestExitAndSessionControls(unittest.TestCase):
         self.assertTrue(exit_trade)
         self.assertIn("flat_by 15:20 reached", reason)
 
+    def test_supertrend_exit_disabled_by_default_prevents_noise_churn(self):
+        """By default (allow_supertrend_exit=False), 1m Supertrend flip at bar 12 must NOT force exit."""
+        pos = {
+            "symbol": "HDFCBANK", "side": "BUY", "entry_price": 860.0,
+            "sl_price": 855.0, "target_price": 867.5, "quantity": 400, "entry_time": "11:00",
+            "bars_held": 12
+        }
+        bar = ["2026-12-11T11:13:00+05:30", 859.5, 860.2, 858.0, 859.0, 1000]
+        exit_trade, _, _ = evaluate_position_exit(pos, bar, st_dir=-1)
+        self.assertFalse(exit_trade)
+
+    def test_has_opposite_fno_position_blocks_conflicting_equity(self):
+        """Equity BUY is blocked if an opposite bearish F&O option (PE BUY) is open on same underlying."""
+        import json, tempfile
+        from multi_live_trader import has_opposite_fno_position
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump({"open_positions": [{"symbol": "ICICIBANK29DEC261650PE", "underlying": "ICICIBANK", "option_type": "PE", "side": "BUY"}]}, tf)
+            tmp_path = tf.name
+        conflict, reason = has_opposite_fno_position("ICICIBANK", "BUY", fno_ledger_path=tmp_path)
+        self.assertTrue(conflict)
+        self.assertIn("ICICIBANK29DEC261650PE", reason)
+
 if __name__ == "__main__":
     unittest.main()

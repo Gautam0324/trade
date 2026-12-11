@@ -223,14 +223,14 @@ def filter_completed_candles(raw_bars, current_time_str=None):
 # EXIT LOGIC & CONSERVATIVE AMBIGUITY RESOLUTION
 # -------------------------------------------------------------------------
 
-def evaluate_position_exit(pos, bar, flat_by=None, current_time_str=None, st_dir=0):
+def evaluate_position_exit(pos, bar, flat_by=None, current_time_str=None, st_dir=0, allow_supertrend_exit=False):
     """
     Evaluates whether an active position should exit based on the current bar.
     Enforces:
     - flat_by session cutoff square-off
     - Conservative resolution: if both target and stop are touched in one candle, assume Stop Loss hit first.
     - Gap slippage handling: if candle opened beyond stop loss, exit at open price.
-    - Supertrend reversal exit.
+    - Optional Supertrend reversal exit (disabled by default to avoid 1m noise fee bleed).
 
     Returns: (exit_trade: bool, exit_price: float, exit_reason: str)
     """
@@ -253,7 +253,7 @@ def evaluate_position_exit(pos, bar, flat_by=None, current_time_str=None, st_dir
     # Track completed bars held for this position
     bars_held = pos.get("bars_held", 0) + 1
     pos["bars_held"] = bars_held
-    min_hold_bars = 4  # Prevent premature 1-min noise exit on discretionary indicators
+    min_hold_bars = 12  # Hold at least 12m to survive 1m noise and cover statutory fees
 
     if side == "BUY":
         stop_touched = (l <= sl_p)
@@ -275,8 +275,8 @@ def evaluate_position_exit(pos, bar, flat_by=None, current_time_str=None, st_dir
             exit_price = o if o > tgt_p else tgt_p
             return True, exit_price, "Target Hit (+1.5R - Wick Touch)"
 
-        # Supertrend reversal (only after min_hold_bars to let trade breathe and prevent transaction fee churn)
-        if st_dir == -1 and bars_held >= min_hold_bars:
+        # Supertrend reversal (disabled by default on 1m bars to prevent 0%-win noise churn)
+        if allow_supertrend_exit and st_dir == -1 and bars_held >= min_hold_bars:
             return True, c, f"Supertrend Bearish Reversal (Held {bars_held} bars)"
 
     elif side == "SELL":
@@ -299,8 +299,8 @@ def evaluate_position_exit(pos, bar, flat_by=None, current_time_str=None, st_dir
             exit_price = o if o < tgt_p else tgt_p
             return True, exit_price, "Short Target Hit (+1.5R - Wick Touch)"
 
-        # Supertrend reversal (only after min_hold_bars to let trade breathe)
-        if st_dir == 1 and bars_held >= min_hold_bars:
+        # Supertrend reversal (disabled by default on 1m bars)
+        if allow_supertrend_exit and st_dir == 1 and bars_held >= min_hold_bars:
             return True, c, f"Supertrend Bullish Reversal (Held {bars_held} bars)"
 
     return False, c, ""
@@ -309,19 +309,26 @@ def evaluate_position_exit(pos, bar, flat_by=None, current_time_str=None, st_dir
 # BENCHMARK DATA & EXIT QUOTE FETCHER
 # -------------------------------------------------------------------------
 
-def fetch_benchmark_data(api, today_str, current_time_str, symbol="NIFTY 50", token="99926000", exchange="NSE"):
+def fetch_benchmark_data(api, today_str, current_time_str, symbol="NIFTY 50", token="99926000", exchange="NSE", interval="ONE_MINUTE"):
     if not api:
         return None
     try:
+        fromdate = f"{today_str} 09:15"
+        if interval == "FIVE_MINUTE":
+            fromdate = (datetime.datetime.strptime(today_str, "%Y-%m-%d") - datetime.timedelta(days=5)).strftime("%Y-%m-%d") + " 09:15"
         resp = api.getCandleData({
             "exchange": exchange,
             "symboltoken": token,
-            "interval": "ONE_MINUTE",
-            "fromdate": f"{today_str} 09:15",
+            "interval": interval,
+            "fromdate": fromdate,
             "todate": f"{today_str} {current_time_str}"
         })
         if resp and resp.get("status") and resp.get("data"):
             completed_bars = filter_completed_candles(resp["data"], current_time_str)
+            if interval == "FIVE_MINUTE":
+                hh, mm = map(int, current_time_str.split(":"))
+                cur_5m_bucket = f"{today_str}T{hh:02d}:{(mm // 5) * 5:02d}"
+                completed_bars = [b for b in resp["data"] if b[0][:16] < cur_5m_bucket]
             if len(completed_bars) >= 20:
                 return {
                     "timestamp": [b[0] for b in completed_bars],
@@ -334,6 +341,36 @@ def fetch_benchmark_data(api, today_str, current_time_str, symbol="NIFTY 50", to
     except Exception as e:
         print(f"[BENCHMARK FETCH ERROR] symbol={symbol} ts={current_time_str}: {e}")
     return None
+
+def has_opposite_fno_position(symbol: str, equity_side: str, fno_ledger_path=None) -> tuple:
+    """
+    Prevents taking an Equity position directly opposite an active F&O option position
+    on the same underlying (e.g. Equity BUY vs active PE BUY or CE SELL).
+    """
+    lpath = Path(fno_ledger_path) if fno_ledger_path else (BASE_DIR / "trader" / "ledger_fno.json")
+    if not lpath.exists():
+        return False, ""
+    try:
+        with open(lpath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        sym_base = symbol.upper().replace(".NS", "").replace(".BO", "").replace("_NSE", "").replace("_BSE", "")
+        eq_side = equity_side.upper()
+        for p in data.get("open_positions", []):
+            p_und = str(p.get("underlying", "")).upper()
+            p_sym = str(p.get("symbol", "")).upper()
+            if p_und != sym_base and not p_sym.startswith(sym_base):
+                continue
+            opt_type = str(p.get("option_type", "PE" if p_sym.endswith("PE") else "CE")).upper()
+            p_side = str(p.get("side", "BUY")).upper()
+            is_bull_opt = (opt_type == "CE" and p_side == "BUY") or (opt_type == "PE" and p_side == "SELL")
+            is_bear_opt = (opt_type == "PE" and p_side == "BUY") or (opt_type == "CE" and p_side == "SELL")
+            if eq_side == "BUY" and is_bear_opt:
+                return True, f"Conflicting Bearish F&O position open ({p_sym} {p_side})"
+            if eq_side == "SELL" and is_bull_opt:
+                return True, f"Conflicting Bullish F&O position open ({p_sym} {p_side})"
+    except Exception:
+        pass
+    return False, ""
 
 def fetch_exit_quote(api, symbol, token, exchange, today_str, current_time_str):
     """
@@ -381,7 +418,9 @@ def run_multi_symbol_trader():
 
     capital = float(cfg.get("budget", 1000000.0))
     flat_by = cfg.get("flat_by", "15:20")
-    no_entries_after = cfg.get("no_entries_after", flat_by)
+    no_entries_after = cfg.get("no_entries_after", "14:30")
+    signal_timeframe = str(cfg.get("candle_timeframe", "5m")).lower()
+    enable_st_exit = bool(cfg.get("enable_supertrend_exit", False))
 
     risk_engine = RiskEngine(cfg)
     strategy_engine = StrategyEngine(cfg)
@@ -586,10 +625,11 @@ def run_multi_symbol_trader():
                 print(f"[MARKET CLOSED] End of session: {current_time_str}")
                 break
 
-            # Fetch benchmark data for relative strength calculations (cached for 60 seconds to respect API rate limits)
+            # Fetch benchmark data for relative strength calculations (cached for 120 seconds to respect API rate limits)
             if not last_benchmark_time or (time.time() - last_benchmark_time) > 120:
                 time.sleep(0.6)
-                new_bench = fetch_benchmark_data(api, today_str, current_time_str, symbol=cfg.get("benchmark_symbol", "NIFTY 50"))
+                bench_iv = "FIVE_MINUTE" if signal_timeframe == "5m" else "ONE_MINUTE"
+                new_bench = fetch_benchmark_data(api, today_str, current_time_str, symbol=cfg.get("benchmark_symbol", "NIFTY 50"), interval=bench_iv)
                 if new_bench:
                     benchmark_bars = new_bench
                 last_benchmark_time = time.time()
@@ -670,10 +710,31 @@ def run_multi_symbol_trader():
                     if sym in open_positions:
                         pos = open_positions[sym]
                         exit_trade, exit_price, exit_reason = evaluate_position_exit(
-                            pos, latest_bar, flat_by=flat_by, current_time_str=current_time_str, st_dir=st_dir
+                            pos, latest_bar, flat_by=flat_by, current_time_str=current_time_str, st_dir=st_dir, allow_supertrend_exit=enable_st_exit
                         )
 
                         if exit_trade:
+                            if broker_adapter.is_live():
+                                sl_oid = pos.get("broker_sl_order_id")
+                                already_stopped = False
+                                if sl_oid:
+                                    sl_st = broker_adapter.get_order_status(sl_oid)
+                                    if sl_st.get("status") == "COMPLETE":
+                                        already_stopped = True
+                                        if sl_st.get("fill_price", 0) > 0:
+                                            exit_price = float(sl_st["fill_price"])
+                                    else:
+                                        broker_adapter.cancel_order(sl_oid, variety="STOPLOSS")
+                                if not already_stopped:
+                                    ex_side = "SELL" if pos["side"] == "BUY" else "BUY"
+                                    ex_res = broker_adapter.place_order(sym, ex_side, pos["quantity"], 0.0, order_type="MARKET", exchange=exch, token=token)
+                                    if not ex_res.get("success"):
+                                        print(f"[LIVE EQUITY EXIT FAILED] {sym}: {ex_res.get('reason')}. Keeping position OPEN.")
+                                        continue
+                                    time.sleep(0.8)
+                                    st_res = broker_adapter.get_order_status(ex_res.get("order_id"))
+                                    if st_res.get("status") == "COMPLETE" and st_res.get("fill_price", 0) > 0:
+                                        exit_price = float(st_res["fill_price"])
                             pos = open_positions.pop(sym, None)
                             if not pos:
                                 continue
@@ -722,7 +783,7 @@ def run_multi_symbol_trader():
                                 break
                         if multi_pos:
                             exit_trade, exit_price, exit_reason = evaluate_position_exit(
-                                multi_pos, latest_bar, flat_by=flat_by, current_time_str=current_time_str, st_dir=st_dir
+                                multi_pos, latest_bar, flat_by=flat_by, current_time_str=current_time_str, st_dir=st_dir, allow_supertrend_exit=enable_st_exit
                             )
                             if exit_trade:
                                 multi_account_manager.execute_exit_for_all(sym, exit_price, exit_reason, exch)
@@ -736,6 +797,13 @@ def run_multi_symbol_trader():
                         sig_time = ps.get("signal_time")
                         current_candle_count = len(completed_bars)
 
+                        # Hard cutoff guard: cancel stale pending signals once no_entries_after / flat_by is reached
+                        if current_time_str >= no_entries_after or current_time_str >= flat_by or bar_time >= no_entries_after:
+                            print(f"[CUTOFF CANCELLED] [{current_time_str}] {ps['side']} {sym} discarded after no_entries_after ({no_entries_after})")
+                            log_signal_to_csv(ps["side"], sym, sym, c, ps["trigger_level"], "CANCELLED_CUTOFF", f"Entry window closed ({no_entries_after})", trade_taken=False)
+                            del pending_signals[sym]
+                            continue
+
                         is_confirmed = False
                         if ps["side"] == "BUY" and c > ps["trigger_level"]:
                             is_confirmed = True
@@ -744,8 +812,20 @@ def run_multi_symbol_trader():
 
                         if is_confirmed and bar_time != sig_time:
                             side = ps["side"]
+                            has_conflict, conflict_reason = has_opposite_fno_position(sym, side)
+                            if has_conflict:
+                                print(f"[F&O CONFLICT BLOCKED] {sym} {side}: {conflict_reason}")
+                                log_signal_to_csv(side, sym, sym, c, ps["trigger_level"], "REJECTED_FNO_CONFLICT", conflict_reason, trade_taken=False)
+                                del pending_signals[sym]
+                                continue
+
                             est_sl = ps["stop_loss"]
                             risk_pts = abs(c - est_sl)
+                            # Enforce minimum 0.45% stop distance so 1m candle wicks & ~0.09% statutory fees don't choke winners
+                            min_risk_pts = round(c * 0.0045, 2)
+                            if risk_pts < min_risk_pts:
+                                risk_pts = min_risk_pts
+                                est_sl = round(c - risk_pts if side == "BUY" else c + risk_pts, 2)
                             est_tgt = round(c + (risk_pts * 1.5) if side == "BUY" else c - (risk_pts * 1.5), 2)
                             sig_id = ps.get("signal_id", f"SIG-{sym}-{side}-{sig_time}")
 
@@ -802,15 +882,40 @@ def run_multi_symbol_trader():
                                     order_manager.update_order_status(order_id, OrderState.SUBMITTED)
 
                                     # 2d. Safe Order Routing via BrokerAdapter (Paper Mode Guaranteed)
-                                    order_res = broker_adapter.place_order(sym, side, qty, c)
+                                    fill_price = c
+                                    broker_order_id = None
+                                    broker_sl_order_id = None
+                                    if broker_adapter.is_live():
+                                        order_res = broker_adapter.place_order(sym, side, qty, 0.0, order_type="MARKET", product_type="INTRADAY", exchange=exch, token=token)
+                                        if not order_res.get("success"):
+                                            order_manager.update_order_status(order_id, OrderState.FAILED, rejection_reason=order_res.get("reason"))
+                                            print(f"[LIVE EQUITY ORDER REJECTED] {sym}: {order_res.get('reason')}")
+                                            del pending_signals[sym]
+                                            continue
+                                        broker_order_id = order_res.get("order_id")
+                                        time.sleep(0.8)
+                                        st_res = broker_adapter.get_order_status(broker_order_id)
+                                        if st_res.get("status") == "COMPLETE" and st_res.get("fill_price", 0) > 0:
+                                            fill_price = float(st_res["fill_price"])
+                                            est_sl = round(fill_price - risk_pts if side == "BUY" else fill_price + risk_pts, 2)
+                                            est_tgt = round(fill_price + (risk_pts * 1.5) if side == "BUY" else fill_price - (risk_pts * 1.5), 2)
+                                        sl_side = "SELL" if side == "BUY" else "BUY"
+                                        sl_res = broker_adapter.place_stop_loss_order(sym, token, sl_side, qty, est_sl, product_type="INTRADAY", exchange=exch)
+                                        if sl_res.get("success"):
+                                            broker_sl_order_id = sl_res.get("order_id")
+                                        else:
+                                            print(f"[CRITICAL LIVE SL FAILURE] {sym}: {sl_res.get('reason')}")
+                                    else:
+                                        order_res = broker_adapter.place_order(sym, side, qty, c)
 
-                                    # 2e. Simulated Fill & Position Creation (State: FILLED)
-                                    fill_res = order_manager.record_simulated_fill(order_id, fill_price=c, fill_qty=qty)
+                                    # 2e. Fill & Position Creation (State: FILLED)
+                                    fill_res = order_manager.record_simulated_fill(order_id, fill_price=fill_price, fill_qty=qty)
 
                                     open_positions[sym] = {
                                         "id": fill_res["position_id"],
                                         "symbol": sym, "side": side, "entry_time": bar_time,
-                                        "entry_price": c, "sl_price": est_sl, "target_price": est_tgt, "quantity": qty
+                                        "entry_price": fill_price, "sl_price": est_sl, "target_price": est_tgt, "quantity": qty,
+                                        "broker_order_id": broker_order_id, "broker_sl_order_id": broker_sl_order_id
                                     }
                                     tick_risk_monitor.register_position(open_positions[sym])
                                     daily_risk_state.record_order()
@@ -863,25 +968,61 @@ def run_multi_symbol_trader():
                             del pending_signals[sym]
 
                     # 3. Detect New Signal Candle (Stop admitting if >= no_entries_after)
-                    if sym not in open_positions and sym not in pending_signals and "09:30" <= bar_time < no_entries_after:
+                    if sym not in open_positions and sym not in pending_signals and "09:30" <= bar_time < no_entries_after and current_time_str < no_entries_after:
                         # Enforce Symbol Cooldown to prevent repetitive whipsaws
                         cooldown_secs = int(cfg.get("cooldown_minutes", 15)) * 60
                         time_since_exit = time.time() - last_exit_times.get(sym, 0)
                         if time_since_exit < cooldown_secs:
                             continue
-                        bars_dict = {
-                            "timestamp": [b[0] for b in completed_bars],
-                            "open": opens, "high": highs, "low": lows, "close": closes, "volume": volumes
-                        }
+
+                        if signal_timeframe == "5m":
+                            hh_n, mm_n = map(int, current_time_str.split(":"))
+                            cur_5m_bucket = f"{today_str}T{hh_n:02d}:{(mm_n // 5) * 5:02d}"
+                            if not hasattr(run_multi_symbol_trader, "_last_5m_eval"):
+                                run_multi_symbol_trader._last_5m_eval = {}
+                            if run_multi_symbol_trader._last_5m_eval.get(sym) == cur_5m_bucket:
+                                continue
+                            lookback_5m = (now - datetime.timedelta(days=5)).strftime("%Y-%m-%d") + " 09:15"
+                            resp_5m = api.getCandleData({
+                                "exchange": exch, "symboltoken": token, "interval": "FIVE_MINUTE",
+                                "fromdate": lookback_5m, "todate": f"{today_str} {current_time_str}"
+                            })
+                            time.sleep(0.5)
+                            if not resp_5m or not resp_5m.get("status") or not resp_5m.get("data"):
+                                continue
+                            bars_5m = [b for b in resp_5m["data"] if b[0][:16] < cur_5m_bucket]
+                            if len(bars_5m) < 35:
+                                continue
+                            run_multi_symbol_trader._last_5m_eval[sym] = cur_5m_bucket
+                            eval_bar = bars_5m[-1]
+                            eval_time = eval_bar[0].split("T")[1][:5] if "T" in eval_bar[0] else eval_bar[0].split(" ")[1][:5]
+                            if not ("09:30" <= eval_time < no_entries_after):
+                                continue
+                            bars_dict = {
+                                "timestamp": [b[0] for b in bars_5m],
+                                "open": [float(b[1]) for b in bars_5m],
+                                "high": [float(b[2]) for b in bars_5m],
+                                "low": [float(b[3]) for b in bars_5m],
+                                "close": [float(b[4]) for b in bars_5m],
+                                "volume": [float(b[5]) if len(b) > 5 else 0.0 for b in bars_5m]
+                            }
+                            sig_h, sig_l, sig_c, sig_t, sig_idx = float(eval_bar[2]), float(eval_bar[3]), float(eval_bar[4]), eval_time, len(completed_bars) - 1
+                        else:
+                            bars_dict = {
+                                "timestamp": [b[0] for b in completed_bars],
+                                "open": opens, "high": highs, "low": lows, "close": closes, "volume": volumes
+                            }
+                            sig_h, sig_l, sig_c, sig_t, sig_idx = h, l, c, bar_time, len(completed_bars) - 1
+
                         sig = strategy_engine.evaluate(sym, bars_dict, exchange=exch, benchmark_bars=benchmark_bars)
 
                         if sig and sig.get("direction") in ("LONG", "SHORT"):
                             side = "BUY" if sig["direction"] == "LONG" else "SELL"
-                            trigger = sig.get("entry_trigger", h if side == "BUY" else l)
-                            sl_level = sig.get("stop_loss", l if side == "BUY" else h)
+                            trigger = sig.get("entry_trigger", sig_h if side == "BUY" else sig_l)
+                            sl_level = sig.get("stop_loss", sig_l if side == "BUY" else sig_h)
                             strat_title = sig.get("strategy_name", "UNIFIED_STRATEGY")
                             desc = sig.get("setup_description", "Setup Triggered")
-                            sig_id = f"SIG-{sym}-{side}-{today_str.replace('-', '')}-{bar_time.replace(':', '')}"
+                            sig_id = f"SIG-{sym}-{side}-{today_str.replace('-', '')}-{sig_t.replace(':', '')}"
 
                             # Pre-check admission before creating pending signal
                             can_admit, _ = order_manager.can_admit_order(sym, signal_id=sig_id)
@@ -889,23 +1030,23 @@ def run_multi_symbol_trader():
                                 pending_signals[sym] = {
                                     "signal_id": sig_id,
                                     "side": side,
-                                    "signal_time": bar_time,
-                                    "signal_idx": len(completed_bars) - 1,
+                                    "signal_time": sig_t,
+                                    "signal_idx": sig_idx,
                                     "trigger_level": trigger,
                                     "stop_loss": sl_level,
-                                    "spot": c,
+                                    "spot": sig_c,
                                     "strategy_name": strat_title,
                                     "setup_tag": strat_title
                                 }
-                                log_signal_to_csv(side, sym, sym, c, trigger, "SIGNAL_GENERATED", f"{strat_title} ({desc})", trade_taken=False)
+                                log_signal_to_csv(side, sym, sym, sig_c, trigger, "SIGNAL_GENERATED", f"{strat_title} ({desc})", trade_taken=False)
                                 target_cids = get_chat_ids_for_symbol(sym)
                                 for tcid in target_cids:
                                     telegram_bot.send_signal_alert({
                                         "symbol": sym, "exchange": exch, "side": f"{side} ({strat_title})",
-                                        "spot_price": c, "trigger_level": trigger, "stop_loss": sl_level,
-                                        "strategy_name": strat_title, "candle_time": bar_time
+                                        "spot_price": sig_c, "trigger_level": trigger, "stop_loss": sl_level,
+                                        "strategy_name": strat_title, "candle_time": sig_t
                                     }, chat_id=tcid)
-                                print(f"[STAGE 1 SIGNAL] [{bar_time}] {sym} {strat_title} ({side}) @ Rs {c:.2f}. Waiting confirmation beyond Rs {trigger:.2f}")
+                                print(f"[STAGE 1 SIGNAL] [{sig_t}] {sym} {strat_title} ({side}) @ Rs {sig_c:.2f}. Waiting confirmation beyond Rs {trigger:.2f}")
 
                 except Exception as inner_e:
                     err_msg = str(inner_e)

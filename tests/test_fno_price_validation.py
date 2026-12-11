@@ -108,7 +108,10 @@ class TestFnoPriceValidation(unittest.TestCase):
         import tempfile
         tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         tmp_db.close()
-        om = fno_trader.OrderManager(db_path=Path(tmp_db.name))
+        tmp_led = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        tmp_led.write(b'{"initial_capital": 1000000.0, "free_cash": 1000000.0, "deployed_cash": 0.0, "realized_pnl": 0.0, "open_positions": [], "trade_history": []}')
+        tmp_led.close()
+        om = fno_trader.OrderManager(db_path=Path(tmp_db.name), ledger_path=Path(tmp_led.name))
         trader = fno_trader.FnoOptionsTrader(order_manager=om)
         trader.open_positions = {}
         trader.completed_trades = []
@@ -394,10 +397,11 @@ class TestFnoPriceValidation(unittest.TestCase):
         trader.enter_option_trade(self.nifty_contract, spot_price=24220.0, option_type="CE", reason="Signal 2")
         self.assertEqual(len(trader.open_positions), 1)
 
+    @patch("fno_trader.broadcast_option_entry_to_accounts")
     @patch("fno_trader.broadcast_option_exit_to_accounts")
     @patch("fno_trader.FnoOptionsTrader.save_ledger")
     @patch("fno_trader.FnoOptionsTrader.send_telegram")
-    def test_16_failed_exit_preserves_open_position(self, mock_tg, mock_save, mock_bcast):
+    def test_16_failed_exit_preserves_open_position(self, mock_tg, mock_save, mock_bcast_exit, mock_bcast_entry):
         """Test that if exit quote fails or exit cannot be confirmed, position is NOT popped."""
         trader = self._get_clean_trader()
         trader.api = MockSmartApi(ltp=100.0)

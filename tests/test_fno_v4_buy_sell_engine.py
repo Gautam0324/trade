@@ -455,6 +455,103 @@ class TestFnoV4BuySellEngine(unittest.TestCase):
         )
         self.assertFalse(sig.should_trade)
 
+    def test_5m_trend_invalidation_exit_on_reverse_wave(self):
+        """F&O Exit: When 5m Supertrend + VWAP flip opposite after >=10m hold, cut losing option early."""
+        from unittest.mock import patch
+        import datetime
+        from trader import fno_trader
+
+        t = fno_trader.FnoOptionsTrader()
+        entry_t = (datetime.datetime.now() - datetime.timedelta(minutes=20)).strftime("%H:%M")
+        pos = {
+            "symbol": "RELIANCE29DEC261340CE",
+            "token": "12345",
+            "qty": 500,
+            "entry_price": 43.55,
+            "current_price": 46.40,
+            "sl_price": 50.08,
+            "target_price": 30.49,
+            "side": "SELL",
+            "position_direction": "SHORT",
+            "option_type": "CE",
+            "entry_time": entry_t,
+            "exchange": "NFO"
+        }
+        t.open_positions = {"RELIANCE29DEC261340CE": pos}
+        with patch.object(t, "fetch_option_quote", return_value={"ltp": 46.40, "quote_source": "MOCK", "quote_timestamp": "NOW"}), \
+             patch.object(t, "save_ledger"), \
+             patch("trader.fno_trader.update_open_option_on_all_ledgers"), \
+             patch.object(t, "exit_position", return_value=True) as mock_exit:
+            # 5m bar closes with ST Bullish (+1) and Spot (1350) > VWAP (1345) against SELL CE
+            t.evaluate_option_exit(pos, current_spot=1350.0, st_dir=1, vwap_val=1345.0, is_new_5m_bar=True)
+            mock_exit.assert_called_once()
+            self.assertIn("5m Trend Invalidation", mock_exit.call_args[0][1])
+
+    def test_live_fno_mode_uses_buy_only_and_wall_proximity_required(self):
+        """Regression: Live F&O desk must use BUY_ONLY (Bull->BUY CE, Bear->BUY PE) and ignore distant OI walls."""
+        from trader import fno_trader
+        self.assertEqual(fno_trader.FNO_TRADING_MODE, "BUY_ONLY")
+
+        # Distant call_wall (1400 when spot is 1342 -> 4.3% away) must NOT trigger SELL_CE fallback
+        sig = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=1342.0,
+            day_open=1348.0,
+            st_dir=-1,
+            ema5=1341.0,
+            ema9=1343.0,
+            ema33=1342.5,  # ema9 > ema33 -> strong_bear_momentum False, isolates Call Wall branch
+            trading_mode="BUY_AND_SELL",
+            call_wall=1400.0
+        )
+        self.assertFalse(sig.should_trade)
+
+    def test_buy_pe_requires_adx_24_and_02pct_below_day_open(self):
+        """Weak shallow dips (ADX 20 or <0.2% below open) must NOT trigger BUY_PE."""
+        sig_weak_adx = DualDirectionStrategyEngine.evaluate_market_condition(
+            spot_price=1640.0,
+            day_open=1650.0,
+            st_dir=-1,
+            ema5=1642.0,
+            ema9=1645.0,
+            ema33=1649.0,
+            trading_mode="BUY_ONLY",
+            adx=20.5,
+            rsi=42.0
+        )
+        self.assertFalse(sig_weak_adx.should_trade)
+
+    def test_live_fno_exit_skips_market_order_when_broker_sl_already_complete(self):
+        """Live exit safety: if broker SL order already COMPLETE, do NOT submit duplicate market exit."""
+        from unittest.mock import patch, MagicMock
+        from trader import fno_trader
+        t = fno_trader.FnoOptionsTrader()
+        t.broker_adapter = MagicMock()
+        t.broker_adapter.is_live.return_value = True
+        t.broker_adapter.get_order_status.return_value = {"status": "COMPLETE", "fill_price": 17.20}
+        pos = {
+            "symbol": "SBIN29DEC261120PE", "token": "999", "qty": 750,
+            "entry_price": 20.40, "current_price": 17.20, "side": "BUY",
+            "position_direction": "LONG", "option_type": "PE", "exchange": "NFO",
+            "broker_sl_order_id": "SL-123", "entry_time": "10:36"
+        }
+        t.open_positions = {"SBIN29DEC261120PE": pos}
+        with patch.object(t, "save_ledger"), patch("trader.fno_trader.broadcast_option_exit_to_accounts"):
+            ok = t.exit_position("SBIN29DEC261120PE", "Stop Loss", exit_price=17.20)
+        self.assertTrue(ok)
+        t.broker_adapter.cancel_order.assert_not_called()
+        t.broker_adapter.place_order.assert_not_called()
+
+    def test_has_opposite_equity_position_blocks_conflicting_fno(self):
+        """F&O PE BUY is blocked when Cash Equity BUY is already open on the same stock."""
+        import json, tempfile
+        from trader import fno_trader
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump({"open_positions": [{"symbol": "ICICIBANK", "side": "BUY", "qty": 100}]}, tf)
+            tmp_path = tf.name
+        conflict, reason = fno_trader.has_opposite_equity_position("ICICIBANK", "BUY", "PE", equity_ledger_path=tmp_path)
+        self.assertTrue(conflict)
+        self.assertIn("ICICIBANK", reason)
+
 
 if __name__ == "__main__":
     unittest.main()

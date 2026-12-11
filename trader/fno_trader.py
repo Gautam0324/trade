@@ -69,7 +69,7 @@ ENABLE_VERTICAL_SPREADS = False   # True: Multi-leg defined-risk Bull Call / Bea
 ENABLE_INDEX_OPTIONS = False  # Set to True only if explicitly intending to trade choppy Index derivatives
 
 # Strategy Mode: BUY_ONLY, BUY_AND_SELL, or SELL_ONLY
-FNO_TRADING_MODE = "BUY_AND_SELL"  # Dual Directional: Supports BUY CE, BUY PE, SELL CE, SELL PE
+FNO_TRADING_MODE = "BUY_ONLY"  # Directional Option Buying: Bullish -> BUY CE, Bearish -> BUY PE (prevents inverted SELL PE / SELL CE confusion)
 ALLOW_NAKED_OPTION_SELLING = True  # Requires strict SPAN+Exposure margin check before placement
 
 INDEX_UNIVERSE = [
@@ -100,7 +100,39 @@ STOP_LOSS_PCT = 0.15
 TARGET_PCT = 0.30
 BREAKEVEN_LOCK_PCT = 0.12
 MAX_CONCURRENT_POSITIONS = 3
+FNO_MAX_DAILY_LOSS = 10000.0  # Hard F&O daily loss kill-switch (INR)
 ENABLE_SUPERTREND_REVERSAL_EXIT = False  # Disabled: 1-min Supertrend flicker causes instant 0% churn & fee bleeding
+
+def has_opposite_equity_position(underlying: str, action: str, option_type: str, equity_ledger_path=None) -> tuple:
+    """
+    Prevents opening an F&O position directly opposite an active Cash Equity position
+    on the same underlying (e.g. BUY PE / SELL CE while Equity BUY is open).
+    """
+    lpath = Path(equity_ledger_path) if equity_ledger_path else (BASE_DIR / "trader" / "ledger.json")
+    if not lpath.exists():
+        return False, ""
+    try:
+        with open(lpath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        und = underlying.upper().replace(".NS", "").replace(".BO", "").replace("_NSE", "").replace("_BSE", "")
+        act = action.upper()
+        opt = option_type.upper()
+        is_bull_opt = (opt == "CE" and act == "BUY") or (opt == "PE" and act == "SELL")
+        is_bear_opt = (opt == "PE" and act == "BUY") or (opt == "CE" and act == "SELL")
+        for p in data.get("open_positions", []):
+            p_sym = str(p.get("symbol", "")).upper().replace(".NS", "").replace(".BO", "")
+            if p.get("option_type") or p_sym.endswith(("CE", "PE")):
+                continue
+            if p_sym != und:
+                continue
+            p_side = str(p.get("side", "BUY")).upper()
+            if p_side == "BUY" and is_bear_opt:
+                return True, f"Conflicting Equity BUY open on {p_sym}"
+            if p_side == "SELL" and is_bull_opt:
+                return True, f"Conflicting Equity SELL open on {p_sym}"
+    except Exception:
+        pass
+    return False, ""
 
 _fno_lock_handle = None
 
@@ -660,24 +692,29 @@ def update_open_option_on_all_ledgers(opt_sym: str, cur_p: float):
             continue
         ledger_fname = acc_info.get("ledger_file", f"ledger_{acc_id}.json" if acc_id != "gautam" else "ledger.json")
         ledger_file = BASE_DIR / "trader" / ledger_fname
-        try:
-            if not ledger_file.exists():
-                continue
-            with open(ledger_file, "r", encoding="utf-8") as lf:
-                data = json.load(lf)
+        if not ledger_file.exists():
+            continue
+
+        def _update_mtm(data):
             modified = False
             for p in data.get("open_positions", []):
                 if p.get("symbol") == opt_sym:
                     ep = float(p.get("entry_price", cur_p))
-                    qty = int(p.get("qty", 1))
+                    qty = int(p.get("qty", p.get("quantity", 1)))
+                    is_short = str(p.get("side", "BUY")).upper() in ("SELL", "SHORT")
                     p["current_price"] = cur_p
-                    p["peak_price"] = round(max(float(p.get("peak_price", ep)), cur_p), 2)
-                    p["unrealized_pnl"] = round((cur_p - ep) * qty, 2)
+                    if is_short:
+                        p["peak_price"] = round(min(float(p.get("peak_price", ep)), cur_p), 2)
+                        p["unrealized_pnl"] = round((ep - cur_p) * qty, 2)
+                    else:
+                        p["peak_price"] = round(max(float(p.get("peak_price", ep)), cur_p), 2)
+                        p["unrealized_pnl"] = round((cur_p - ep) * qty, 2)
                     p["amount"] = round(ep * qty, 2)
                     modified = True
-            if modified:
-                with open(ledger_file, "w", encoding="utf-8") as lf:
-                    json.dump(data, lf, indent=2)
+            return modified
+
+        try:
+            locked_ledger_transaction(ledger_file, _update_mtm)
         except Exception:
             pass
 
@@ -881,11 +918,12 @@ class FnoOptionsTrader:
                                 n_spot = n_closes[-1]
                                 n_today = [b for b in n_comp if b[0].startswith(today_str)]
                                 n_open = float(n_today[0][1]) if n_today else float(n_comp[0][1])
+                                n_ema9 = indicators.calculate_ema(n_closes, 9)[-1]
                                 n_ema20 = indicators.calculate_ema(n_closes, 20)[-1]
                                 n_st = indicators.calculate_supertrend(n_highs, n_lows, n_closes, 10, 3.0)["direction"][-1]
-                                if n_spot >= n_open and n_spot >= n_ema20 and n_st == 1:
+                                if n_spot >= n_ema20 and n_ema9 >= n_ema20 and n_st == 1 and (n_spot >= n_open * 0.999):
                                     benchmark_bias = "BULLISH"
-                                elif n_spot < n_open and n_spot < n_ema20 and n_st == -1:
+                                elif n_spot < n_ema20 and n_ema9 < n_ema20 and n_st == -1 and (n_spot <= n_open * 1.001):
                                     benchmark_bias = "BEARISH"
                         self._benchmark_5m_cache = (cur_5m_bucket, benchmark_bias)
                     except Exception:
@@ -986,14 +1024,45 @@ class FnoOptionsTrader:
                     # Manage Open Positions continuously on every loop using real-time LTP quotes
                     for open_sym, pos in list(self.open_positions.items()):
                         if pos.get("underlying") == uname:
-                            self.evaluate_option_exit(pos, spot_c, st_dir)
+                            self.evaluate_option_exit(pos, spot_c, st_dir, vwap_val=vwap_val, is_new_5m_bar=is_new_5m_bar)
 
-                    # Signal Evaluation ONLY on freshly closed 5-minute bar (between 09:30 and 15:10)
+                    # Signal Evaluation ONLY on freshly closed 5-minute bar (between 10:00 and 14:30)
                     has_open = any(p.get("underlying") == uname for p in self.open_positions.values())
-                    if is_new_5m_bar and not has_open and "09:30" <= time_str < "15:10":
+                    if is_new_5m_bar and not has_open and "10:00" <= time_str < "14:30":
                         if len(self.open_positions) >= MAX_CONCURRENT_POSITIONS:
                             print(f"[F&O RISK GUARD] Max concurrent positions ({MAX_CONCURRENT_POSITIONS}) reached across desk. Skipping entry on {uname}.")
                             continue
+
+                        # F&O Daily Loss Kill-Switch (realized today + current unrealized)
+                        today_fno_pnl = sum(
+                            float(t.get("net_pnl", t.get("pnl", 0.0)) or 0.0)
+                            for t in self.completed_trades
+                            if str(t.get("exit_date") or t.get("date") or "") == today_str
+                        )
+                        for _op in self.open_positions.values():
+                            _ep = float(_op.get("entry_price", 0.0))
+                            _cp = float(_op.get("current_price", _ep))
+                            _q = int(_op.get("qty", 0))
+                            _short = str(_op.get("side", "BUY")).upper() in ("SELL", "SHORT")
+                            today_fno_pnl += ((_ep - _cp) * _q if _short else (_cp - _ep) * _q)
+                        if today_fno_pnl <= -FNO_MAX_DAILY_LOSS:
+                            print(f"[F&O KILL SWITCH] Daily loss limit reached (Rs {today_fno_pnl:,.2f} <= -Rs {FNO_MAX_DAILY_LOSS:,.2f}). Halting F&O entries.")
+                            continue
+
+                        # Desk-wide pacing: max 1 new F&O entry every 10 minutes to prevent filling all 3 slots on one morning dip
+                        last_desk_entry = getattr(self, "_last_desk_entry_ts", 0.0)
+                        if (time.time() - last_desk_entry) < 600.0:
+                            rem = int((600.0 - (time.time() - last_desk_entry)) / 60) + 1
+                            print(f"[F&O PACING GUARD] Desk entry cooldown active (~{rem}m remaining). Avoiding simultaneous batch entries.")
+                            continue
+
+                        # Volume expansion confirmation on the closed 5m signal candle (skip low-volume drift)
+                        if len(volumes) >= 21:
+                            prior_vols = [v for v in volumes[-21:-1] if v > 0]
+                            if prior_vols:
+                                avg_vol = sum(prior_vols) / len(prior_vols)
+                                if avg_vol > 0 and volumes[-1] < (1.15 * avg_vol):
+                                    continue
 
                         # Retrieve OI Structure if available
                         call_wall = 0.0
@@ -1028,6 +1097,11 @@ class FnoOptionsTrader:
                         )
 
                         if sig.should_trade:
+                            has_eq_conflict, eq_conflict_reason = has_opposite_equity_position(uname, sig.action, sig.option_type)
+                            if has_eq_conflict:
+                                print(f"[F&O CONFLICT GUARD] Blocked {sig.action} {sig.option_type} on {uname}: {eq_conflict_reason}")
+                                continue
+
                             # StratLab Institutional OI Wall Clearance Guard for BUY CE / BUY PE
                             if ENABLE_OI_WALL_GUARD and sig.action == "BUY":
                                 if sig.option_type == "CE":
@@ -1391,7 +1465,7 @@ class FnoOptionsTrader:
                     tgt_price = round(max(1.0, premium * (1.0 - TARGET_PCT)), 2)
                 print(f"[LIVE F&O FILL RECONCILED] Fill Price: Rs {premium:.2f} | Margin: Rs {margin_needed:,.2f}")
 
-            # Immediately dispatch Terminal-Level Stop-Loss Order
+            # Immediately dispatch Terminal-Level Stop-Loss Order (retry once if rejected)
             # For LONG, SL order is SELL. For SHORT, SL order is BUY.
             opposite_side = "SELL" if action_clean == "BUY" else "BUY"
             sl_res = self.broker_adapter.place_stop_loss_order(
@@ -1403,9 +1477,18 @@ class FnoOptionsTrader:
                 product_type="INTRADAY",
                 exchange=exchange
             )
+            if not sl_res.get("success"):
+                time.sleep(0.5)
+                sl_res = self.broker_adapter.place_stop_loss_order(
+                    symbol=opt_sym, token=opt_token, side=opposite_side, qty=qty,
+                    trigger_price=sl_price, product_type="INTRADAY", exchange=exchange
+                )
             if sl_res.get("success"):
                 broker_sl_order_id = sl_res.get("order_id")
                 print(f"[LIVE F&O SL PLACED AT BROKER] SL Order ID: {broker_sl_order_id} ({opposite_side}) @ Trigger Rs {sl_price:.2f}")
+            else:
+                print(f"[CRITICAL LIVE SL FAILURE] {opt_sym}: {sl_res.get('reason')}")
+                self.send_telegram(f"🚨 <b>[CRITICAL LIVE SL FAILURE]</b>\nContract: <code>{opt_sym}</code>\nReason: {sl_res.get('reason')}\nImmediate manual SL check required!")
 
         notional_amt = round(premium * qty, 2)
         fill_id = generate_fill_id(opt_sym, prefix=f"FILL-{action_clean}")
@@ -1462,6 +1545,7 @@ class FnoOptionsTrader:
         }
 
         self.open_positions[opt_sym] = pos_record
+        self._last_desk_entry_ts = time.time()
         self.free_cash -= notional_amt
 
         # Update persistent order manager if active
@@ -1490,7 +1574,7 @@ class FnoOptionsTrader:
         # Broadcast F&O Entry to all active accounts (Gautam, Himanshu, Prateek)
         broadcast_option_entry_to_accounts(pos_record, margin_needed)
 
-    def evaluate_option_exit(self, pos: dict, current_spot: float, st_dir: int):
+    def evaluate_option_exit(self, pos: dict, current_spot: float, st_dir: int, vwap_val: float = None, is_new_5m_bar: bool = False):
         opt_sym = pos["symbol"]
         opt_token = pos["token"]
         qty = pos["qty"]
@@ -1572,7 +1656,28 @@ class FnoOptionsTrader:
                 self.exit_position(opt_sym, f"{reason_text} @ Rs {current_premium:.2f}", current_premium)
                 return
 
-        # Supertrend Reversal (Disabled by default)
+        # 5-Minute Trend Invalidation Exit (cuts wrong-direction trades before -15% full SL)
+        # Only activates on a newly closed 5m bar after holding >= 10 mins, when BOTH 5m Supertrend AND VWAP flip opposite
+        if is_new_5m_bar and st_dir != 0 and vwap_val and vwap_val > 0:
+            held_mins = 0
+            try:
+                eh, em = map(int, str(pos.get("entry_time", "00:00"))[:5].split(":"))
+                nh, nm = map(int, time_str.split(":"))
+                held_mins = (nh * 60 + nm) - (eh * 60 + em)
+            except Exception:
+                held_mins = 10
+
+            if held_mins >= 10:
+                is_bullish_pos = (pos["option_type"] == "CE" and not is_short) or (pos["option_type"] == "PE" and is_short)
+                is_bearish_pos = (pos["option_type"] == "PE" and not is_short) or (pos["option_type"] == "CE" and is_short)
+                if is_bullish_pos and st_dir == -1 and current_spot < vwap_val:
+                    self.exit_position(opt_sym, f"🔄 5m Trend Invalidation (ST Bearish + Spot < VWAP {vwap_val:.1f}) @ Rs {current_premium:.2f}", current_premium)
+                    return
+                elif is_bearish_pos and st_dir == 1 and current_spot > vwap_val:
+                    self.exit_position(opt_sym, f"🔄 5m Trend Invalidation (ST Bullish + Spot > VWAP {vwap_val:.1f}) @ Rs {current_premium:.2f}", current_premium)
+                    return
+
+        # Supertrend Reversal (Legacy toggle, disabled by default)
         if ENABLE_SUPERTREND_REVERSAL_EXIT:
             if not is_short:
                 if (pos["option_type"] == "CE" and st_dir == -1) or (pos["option_type"] == "PE" and st_dir == 1):
@@ -1613,34 +1718,43 @@ class FnoOptionsTrader:
         is_short = (pos_side == "SELL") or (pos_dir == "SHORT")
         exit_order_side = "BUY" if is_short else "SELL"
 
-        # If live trading is active, cancel broker SL and place market exit
+        # If live trading is active, check broker SL status BEFORE cancelling/placing market exit (prevents double-exit race!)
         if self.broker_adapter.is_live():
             sl_oid = pos.get("broker_sl_order_id")
+            already_stopped = False
             if sl_oid:
-                print(f"[LIVE F&O CANCEL SL] Cancelling broker Stop-Loss order: {sl_oid}")
-                self.broker_adapter.cancel_order(sl_oid, variety="STOPLOSS")
+                sl_status = self.broker_adapter.get_order_status(sl_oid)
+                if sl_status.get("status") == "COMPLETE":
+                    already_stopped = True
+                    if sl_status.get("fill_price", 0) > 0:
+                        exit_price = float(sl_status["fill_price"])
+                    print(f"[LIVE F&O SL ALREADY FILLED] SL Order {sl_oid} filled @ Rs {exit_price:.2f}. Skipping duplicate market exit.")
+                else:
+                    print(f"[LIVE F&O CANCEL SL] Cancelling broker Stop-Loss order: {sl_oid}")
+                    self.broker_adapter.cancel_order(sl_oid, variety="STOPLOSS")
 
-            print(f"[LIVE F&O EXIT DISPATCH] Placing {exit_order_side} order for {pos.get('qty')} {opt_sym} on Angel One...")
-            exit_res = self.broker_adapter.place_order(
-                symbol=opt_sym,
-                side=exit_order_side,
-                qty=pos.get("qty", 1),
-                price=0.0,
-                order_type="MARKET",
-                product_type="INTRADAY",
-                exchange=pos_exch,
-                token=opt_token
-            )
-            if not exit_res.get("success") or not exit_res.get("order_id"):
-                print(f"[LIVE F&O EXIT FAILED] Failed to place exit order for {opt_sym}: {exit_res.get('reason')}. Position kept OPEN.")
-                return False
+            if not already_stopped:
+                print(f"[LIVE F&O EXIT DISPATCH] Placing {exit_order_side} order for {pos.get('qty')} {opt_sym} on Angel One...")
+                exit_res = self.broker_adapter.place_order(
+                    symbol=opt_sym,
+                    side=exit_order_side,
+                    qty=pos.get("qty", 1),
+                    price=0.0,
+                    order_type="MARKET",
+                    product_type="INTRADAY",
+                    exchange=pos_exch,
+                    token=opt_token
+                )
+                if not exit_res.get("success") or not exit_res.get("order_id"):
+                    print(f"[LIVE F&O EXIT FAILED] Failed to place exit order for {opt_sym}: {exit_res.get('reason')}. Position kept OPEN.")
+                    return False
 
-            time.sleep(1.0)
-            exit_status = self.broker_adapter.get_order_status(exit_res["order_id"])
-            if exit_status.get("status") != "COMPLETE" or exit_status.get("fill_price", 0) <= 0:
-                print(f"[LIVE F&O EXIT UNCONFIRMED] Order {exit_res['order_id']} status is {exit_status.get('status')}. Position kept OPEN.")
-                return False
-            exit_price = float(exit_status["fill_price"])
+                time.sleep(1.0)
+                exit_status = self.broker_adapter.get_order_status(exit_res["order_id"])
+                if exit_status.get("status") != "COMPLETE" or exit_status.get("fill_price", 0) <= 0:
+                    print(f"[LIVE F&O EXIT UNCONFIRMED] Order {exit_res['order_id']} status is {exit_status.get('status')}. Position kept OPEN.")
+                    return False
+                exit_price = float(exit_status["fill_price"])
 
         # Paper Mode: Bounded simulated exit retry loop
         confirmed_exit_price = exit_price

@@ -90,11 +90,11 @@ class DualDirectionStrategyEngine:
         is_strong_bear_momentum = (st_dir == -1) and (ema5 < ema9 < ema33) and (spot_price < ema9)
 
         # Trend strength & directional index (avoid buying options in low-ADX chop)
-        adx_trend_ok = (adx is None or adx >= 18.0)
+        adx_trend_ok = (adx is None or adx >= 20.0)
         di_bull_ok = (plus_di is None or minus_di is None or plus_di > minus_di)
         di_bear_ok = (plus_di is None or minus_di is None or minus_di > plus_di)
-        rsi_bull_ok = (rsi is None or 52.0 <= rsi <= 78.0)
-        rsi_bear_ok = (rsi is None or 22.0 <= rsi <= 48.0)
+        rsi_bull_ok = (rsi is None or 50.0 <= rsi <= 82.0)
+        rsi_bear_ok = (rsi is None or 18.0 <= rsi <= 50.0)
         pcr_bull_ok = (oi_pcr is None or oi_pcr >= 0.70)
         pcr_bear_ok = (oi_pcr is None or oi_pcr <= 1.35)
 
@@ -150,8 +150,8 @@ class DualDirectionStrategyEngine:
                     risk_reward_ratio=2.0
                 )
 
-        # Moderate Bullish Bounce / Put Wall Support holding
-        if allow_bullish_entry and is_bull_trend and put_wall and spot_price >= put_wall and trading_mode in ("SELL_ONLY", "BUY_AND_SELL"):
+        # Moderate Bullish Bounce / Put Wall Support holding (only within 1.5% of Put Wall)
+        if allow_bullish_entry and is_bull_trend and put_wall and spot_price >= put_wall and ((spot_price - put_wall) / spot_price <= 0.015) and trading_mode in ("SELL_ONLY", "BUY_AND_SELL"):
             if st_dir == 1 and ema5 > ema9 and spot_price > ema9:
                 return OptionSignal(
                     should_trade=True,
@@ -168,9 +168,11 @@ class DualDirectionStrategyEngine:
         # -------------------------------------------------------------
         # 2. BEARISH SCENARIOS
         # -------------------------------------------------------------
+        pe_adx_ok = (adx is None or adx >= 24.0)
+        pe_dist_ok = (day_open <= 0 or ((day_open - spot_price) / day_open) >= 0.002)
         if allow_bearish_entry and is_bear_trend and is_strong_bear_momentum:
-            # Strong Bearish Momentum + ADX + DI + RSI + VWAP favors BUY PE
-            if trading_mode in ("BUY_ONLY", "BUY_AND_SELL") and not high_iv and adx_trend_ok and di_bear_ok and rsi_bear_ok and pcr_bear_ok:
+            # Strong Bearish Momentum + ADX>=24 + >=0.2% below DayOpen + DI + RSI + VWAP favors BUY PE
+            if trading_mode in ("BUY_ONLY", "BUY_AND_SELL") and not high_iv and adx_trend_ok and pe_adx_ok and pe_dist_ok and di_bear_ok and rsi_bear_ok and pcr_bear_ok:
                 return OptionSignal(
                     should_trade=True,
                     action="BUY",
@@ -196,8 +198,8 @@ class DualDirectionStrategyEngine:
                     risk_reward_ratio=2.0
                 )
 
-        # Moderate Bearish Rejection / Call Wall Resistance holding
-        if allow_bearish_entry and is_bear_trend and call_wall and spot_price <= call_wall and trading_mode in ("SELL_ONLY", "BUY_AND_SELL"):
+        # Moderate Bearish Rejection / Call Wall Resistance holding (only within 1.5% of Call Wall)
+        if allow_bearish_entry and is_bear_trend and call_wall and spot_price <= call_wall and ((call_wall - spot_price) / spot_price <= 0.015) and trading_mode in ("SELL_ONLY", "BUY_AND_SELL"):
             if st_dir == -1 and ema5 < ema9 and spot_price < ema9:
                 return OptionSignal(
                     should_trade=True,
@@ -223,8 +225,8 @@ class DualDirectionStrategyEngine:
             no_trade_reason = "Supertrend bearish but Market is in Bull Regime (Spot >= DayOpen). Counter-trend trade blocked."
         elif st_dir == 1 and is_bear_trend:
             no_trade_reason = "Supertrend bullish but Market is in Bear Regime (Spot < DayOpen). Counter-trend trade blocked."
-        elif adx is not None and adx < 18.0:
-            no_trade_reason = f"Sideways market (ADX {adx:.1f} < 18): option buying skipped to avoid chop."
+        elif adx is not None and adx < 20.0:
+            no_trade_reason = f"Sideways market (ADX {adx:.1f} < 20): option buying skipped to avoid chop."
 
         return OptionSignal(
             should_trade=False,
