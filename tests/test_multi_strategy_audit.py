@@ -279,5 +279,47 @@ class TestExitAndSessionControls(unittest.TestCase):
         self.assertTrue(conflict)
         self.assertIn("ICICIBANK29DEC261650PE", reason)
 
+    def test_bearish_nifty_benchmark_blocks_counter_trend_equity_buy(self):
+        """When NIFTY 50 benchmark is bearish, weak/normal Equity LONG confluence signals are blocked."""
+        engine = StrategyEngine({
+            "strategy_mode": "CONFLUENCE",
+            "enabled_strategies": ["EMA_CHANNEL", "TREND_MOMENTUM"],
+            "min_confluence_strategies": 1,
+            "min_confluence_score": 35.0,
+            "allow_short": False,
+        })
+        # Stock has mild bounce; NIFTY is clearly trending down across 35 bars
+        stock_bars = {
+            "timestamp": [f"10:{i:02d}" for i in range(40)],
+            "open": [100.0 + (i * 0.2) for i in range(40)],
+            "high": [100.8 + (i * 0.2) for i in range(40)],
+            "low": [99.5 + (i * 0.2) for i in range(40)],
+            "close": [100.5 + (i * 0.2) for i in range(40)],
+            "volume": [2000.0] * 40,
+        }
+        bearish_bench = {
+            "timestamp": [f"10:{i:02d}" for i in range(40)],
+            "open": [25200.0 - (i * 8.0) for i in range(40)],
+            "high": [25210.0 - (i * 8.0) for i in range(40)],
+            "low": [25180.0 - (i * 8.0) for i in range(40)],
+            "close": [25190.0 - (i * 8.0) for i in range(40)],
+            "volume": [1000.0] * 40,
+        }
+        self.assertEqual(engine._get_benchmark_bias(bearish_bench), "BEARISH")
+        sig_unfiltered = engine.evaluate("RELIANCE", stock_bars, benchmark_bars=None)
+        self.assertEqual(sig_unfiltered["direction"], "LONG")
+
+        sig = engine.evaluate("RELIANCE", stock_bars, benchmark_bars=bearish_bench)
+        self.assertEqual(sig["direction"], "NO_TRADE")
+        self.assertIn("BEARISH", sig["rejection_reasons"][0].upper())
+
+    def test_stale_pending_signal_wall_clock_expiry(self):
+        """Pending 5m signal older than 360s must expire before confirmation."""
+        from multi_live_trader import is_pending_signal_expired
+        ps = {"signal_idx": 50, "created_ts": 1000.0}
+        expired, reason = is_pending_signal_expired(ps, now_ts=1540.0, candle_count=52, window_candles=2, signal_timeframe="5m")
+        self.assertTrue(expired)
+        self.assertIn("expired", reason.lower())
+
 if __name__ == "__main__":
     unittest.main()

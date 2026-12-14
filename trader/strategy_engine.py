@@ -566,6 +566,27 @@ class StrategyEngine:
         sig["risk_per_share"] = sig.get("risk_per_unit", 0.0)
         return sig
 
+    def _get_benchmark_bias(self, benchmark_bars):
+        if not benchmark_bars:
+            return "NEUTRAL"
+        b_c = benchmark_bars.get("close", [])
+        b_h = benchmark_bars.get("high", [])
+        b_l = benchmark_bars.get("low", [])
+        if len(b_c) < 25 or len(b_h) < 25 or len(b_l) < 25:
+            return "NEUTRAL"
+        try:
+            b_ema9 = indicators.calculate_ema(b_c, 9)[-1]
+            b_ema20 = indicators.calculate_ema(b_c, 20)[-1]
+            b_st = indicators.calculate_supertrend(b_h, b_l, b_c, 10, 3.0)["direction"][-1]
+            if b_ema9 is not None and b_ema20 is not None and b_st is not None:
+                if b_c[-1] < b_ema20 and b_ema9 < b_ema20 and b_st == -1:
+                    return "BEARISH"
+                if b_c[-1] >= b_ema20 and b_ema9 >= b_ema20 and b_st == 1:
+                    return "BULLISH"
+        except Exception:
+            pass
+        return "NEUTRAL"
+
     def evaluate(self, symbol, bars, exchange="NSE", benchmark_bars=None, or_high=None, or_low=None):
         """
         Dispatches according to configured strategy_mode:
@@ -661,6 +682,15 @@ class StrategyEngine:
             best_sig["strategy_name"] = "CONFLUENCE"
 
             if has_multi_setup and score_passed:
+                bench_bias = self._get_benchmark_bias(benchmark_bars)
+                if bench_bias == "BEARISH":
+                    strong_outperformer = ("RELATIVE_STRENGTH_BREAKOUT" in contributing and regime_bullish and score >= 95.0)
+                    if not strong_outperformer:
+                        reason = f"Benchmark ({self.benchmark_symbol}) is BEARISH: counter-trend Equity BUY blocked (Score {score:.1f})"
+                        best_sig["direction"] = "NO_TRADE"
+                        best_sig["rejection_reasons"] = [reason]
+                        best_sig["setup_description"] = reason
+                        return best_sig
                 best_sig["direction"] = "LONG"
                 best_sig["setup_description"] = f"Multi-Strategy Confluence ({score:.1f} pts >= {required_score:.1f}): " + " + ".join(contributing)
                 best_sig["rejection_reasons"] = []

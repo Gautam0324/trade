@@ -342,6 +342,17 @@ def fetch_benchmark_data(api, today_str, current_time_str, symbol="NIFTY 50", to
         print(f"[BENCHMARK FETCH ERROR] symbol={symbol} ts={current_time_str}: {e}")
     return None
 
+def is_pending_signal_expired(ps: dict, now_ts: float, candle_count: int, window_candles: int, signal_timeframe: str = "5m") -> tuple:
+    """Returns (expired: bool, reason: str) if a pending signal exceeded its bar or wall-clock confirmation window."""
+    max_wait_secs = 360.0 if str(signal_timeframe).lower() == "5m" else max(120.0, float(window_candles) * 90.0)
+    created_ts = ps.get("created_ts")
+    if created_ts is not None and (now_ts - float(created_ts)) > max_wait_secs:
+        return True, f"Signal confirmation window expired ({int(now_ts - float(created_ts))}s > {int(max_wait_secs)}s)"
+    sig_bar_count = int(ps.get("signal_idx", 0)) + 1
+    if candle_count > sig_bar_count + int(window_candles):
+        return True, f"Price did not break trigger level within confirmation window ({window_candles} bars elapsed)"
+    return False, ""
+
 def has_opposite_fno_position(symbol: str, equity_side: str, fno_ledger_path=None) -> tuple:
     """
     Prevents taking an Equity position directly opposite an active F&O option position
@@ -797,10 +808,32 @@ def run_multi_symbol_trader():
                         sig_time = ps.get("signal_time")
                         current_candle_count = len(completed_bars)
 
-                        # Hard cutoff guard: cancel stale pending signals once no_entries_after / flat_by is reached
+                        # Hard cutoff & stale expiry guard BEFORE confirming (prevents 9m+ stale signals executing late)
                         if current_time_str >= no_entries_after or current_time_str >= flat_by or bar_time >= no_entries_after:
                             print(f"[CUTOFF CANCELLED] [{current_time_str}] {ps['side']} {sym} discarded after no_entries_after ({no_entries_after})")
                             log_signal_to_csv(ps["side"], sym, sym, c, ps["trigger_level"], "CANCELLED_CUTOFF", f"Entry window closed ({no_entries_after})", trade_taken=False)
+                            del pending_signals[sym]
+                            continue
+
+                        window_candles = int(cfg.get("confirmation_window_candles", 2))
+                        sig_expired, cancel_msg = is_pending_signal_expired(
+                            ps, time.time(), current_candle_count, window_candles, signal_timeframe=signal_timeframe
+                        )
+                        if sig_expired:
+                            print(f"[CANCELLED] [{bar_time}] {ps['side']} {sym} Signal Cancelled ({cancel_msg})")
+                            log_signal_to_csv(
+                                ps["side"], sym, sym, ps["spot"], ps["trigger_level"],
+                                "CANCELLED_NO_CONFIRMATION", cancel_msg, trade_taken=False
+                            )
+                            target_cids = get_chat_ids_for_symbol(sym)
+                            for tcid in target_cids:
+                                telegram_bot.send_signal_cancelled_alert({
+                                    "symbol": f"{sym} ({ps['side']})",
+                                    "exchange": exch,
+                                    "reason": cancel_msg,
+                                    "trigger_level": ps["trigger_level"],
+                                    "candle_time": bar_time
+                                }, chat_id=tcid)
                             del pending_signals[sym]
                             continue
 
@@ -946,27 +979,6 @@ def run_multi_symbol_trader():
                             del pending_signals[sym]
                             continue
 
-                        # Expiry condition
-                        sig_bar_count = ps.get("signal_idx", 0) + 1
-                        window_candles = int(cfg.get("confirmation_window_candles", 2))
-                        if current_candle_count > sig_bar_count + window_candles:
-                            cancel_msg = f"Price did not break trigger level within confirmation window ({window_candles} bars elapsed)"
-                            print(f"[CANCELLED] [{bar_time}] {ps['side']} {sym} Signal Cancelled ({cancel_msg})")
-                            log_signal_to_csv(
-                                ps["side"], sym, sym, ps["spot"], ps["trigger_level"],
-                                "CANCELLED_NO_CONFIRMATION", cancel_msg, trade_taken=False
-                            )
-                            target_cids = get_chat_ids_for_symbol(sym)
-                            for tcid in target_cids:
-                                telegram_bot.send_signal_cancelled_alert({
-                                    "symbol": f"{sym} ({ps['side']})",
-                                    "exchange": exch,
-                                    "reason": cancel_msg,
-                                    "trigger_level": ps["trigger_level"],
-                                    "candle_time": bar_time
-                                }, chat_id=tcid)
-                            del pending_signals[sym]
-
                     # 3. Detect New Signal Candle (Stop admitting if >= no_entries_after)
                     if sym not in open_positions and sym not in pending_signals and "09:30" <= bar_time < no_entries_after and current_time_str < no_entries_after:
                         # Enforce Symbol Cooldown to prevent repetitive whipsaws
@@ -1032,6 +1044,7 @@ def run_multi_symbol_trader():
                                     "side": side,
                                     "signal_time": sig_t,
                                     "signal_idx": sig_idx,
+                                    "created_ts": time.time(),
                                     "trigger_level": trigger,
                                     "stop_loss": sl_level,
                                     "spot": sig_c,
