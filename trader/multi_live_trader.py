@@ -58,6 +58,7 @@ from market_data import (
 )
 from risk import TickRiskMonitor, DailyRiskState
 from account_manager import MultiAccountManager
+from instrument_kind import is_derivative_symbol, is_option_position
 
 # Exchange tokens for every symbol this bot knows how to trade. This is a lookup
 # table, NOT the list of what gets traded.
@@ -119,15 +120,14 @@ def build_watchlist():
         print(f"[WATCHLIST] Ignoring {unknown}: no exchange token mapped in "
               f"EQUITY_TOKENS. Add the token there before trading them.")
 
-    if not symbols:
-        raise RuntimeError(
-            "No tradable symbols resolved from accounts.json. Refusing to start "
-            "rather than silently falling back to a stale hardcoded list."
-        )
-
     return [{"symbol": s, **EQUITY_TOKENS[s]} for s in symbols]
 
 
+# Built at import so the module-level constant stays available to callers that
+# only import helpers from here. An empty result is NOT raised at import time,
+# because that would make importing this module fail for every test and tool in
+# the repo if accounts.json were ever missing or malformed. The refusal to trade
+# on an empty watchlist belongs at startup instead; see run_multi_symbol_trader.
 WATCHLIST = build_watchlist()
 
 LEDGER_PATH = BASE_DIR / "trader" / "ledger.json"
@@ -396,11 +396,7 @@ def fetch_benchmark_data(api, today_str, current_time_str, symbol="NIFTY 50", to
 
 def is_option_position_record(pos: dict) -> bool:
     """Returns True if a ledger position record represents an F&O derivative rather than Cash Equity."""
-    import re
-    sym = str(pos.get("symbol", "")).upper().strip()
-    if pos.get("option_type"):
-        return True
-    return bool(re.search(r"\d+(CE|PE)$", sym))
+    return is_option_position(pos)
 
 def aggregate_1m_to_5m(bars_1m: list, cur_5m_bucket: str = None) -> list:
     """
@@ -572,6 +568,11 @@ def run_multi_symbol_trader():
 
     if not check_preflight(cfg):
         print("\nAborting: refusing to trade an unvalidated or failing build.")
+        sys.exit(1)
+
+    if not WATCHLIST:
+        print("[FATAL] No tradable symbols resolved from accounts.json. Refusing to "
+              "start rather than trading an empty or stale universe.")
         sys.exit(1)
 
     acquire_instance_lock()
@@ -755,41 +756,6 @@ def run_multi_symbol_trader():
                 time.sleep(30)
                 continue
 
-            # Check Session Cutoff (flat_by): Square off any open positions at real market quote.
-            # `open_positions` holds only the primary (gautam) book. Guarding the whole
-            # block on it meant that when gautam was flat but Himanshu/Prateek still held
-            # stock, the cutoff never ran for them and their positions had to be closed
-            # by hand the next day (see the "EOD Square-Off Sync" entries in the ledgers).
-            # Run the cutoff whenever ANY account is still holding.
-            if current_time_str >= flat_by:
-                multi_still_open = any(
-                    acc.open_positions for acc in multi_account_manager.get_all_accounts()
-                )
-                if multi_still_open and not open_positions:
-                    print(f"[SESSION CUTOFF] Reached flat_by ({flat_by}). Primary book is flat; "
-                          f"squaring off remaining multi-account positions...")
-                    for acc in multi_account_manager.get_all_accounts():
-                        for msym in list(acc.open_positions.keys()):
-                            m_cfg = next((w for w in WATCHLIST if w["symbol"] == msym), None)
-                            if not m_cfg or not m_cfg.get("token"):
-                                print(f"[SKIP SQUARE-OFF] No equity token for {msym}; "
-                                      f"deferring to F&O desk.")
-                                continue
-                            m_px = fetch_exit_quote(
-                                api, msym, m_cfg["token"], m_cfg["exchange"],
-                                today_str, current_time_str
-                            )
-                            if m_px is None or m_px <= 0:
-                                print(f"[SQUARE-OFF DEFERRED] {msym}: no valid exit quote; "
-                                      f"will retry on next loop.")
-                                continue
-                            multi_account_manager.execute_exit_for_all(
-                                msym, m_px,
-                                f"Simulated EOD Square-Off (flat_by {flat_by} reached)",
-                                m_cfg["exchange"]
-                            )
-                            last_exit_times[msym] = time.time()
-
             if current_time_str >= flat_by and open_positions:
                 print(f"[SESSION CUTOFF] Reached flat_by ({flat_by}). Executing genuine square-off for {len(open_positions)} open positions...")
                 for sym in list(open_positions.keys()):
@@ -842,6 +808,37 @@ def run_multi_symbol_trader():
                         print(f"[TELEGRAM ALERT ERROR] {te}")
 
                     print(f"[SQUARE-OFF EXECUTED] {pos['side']} {sym} @ Rs {real_exit_price:.2f} | Gross PnL: Rs {gross_pnl:+,.2f} | Fees: Rs {fees:.2f} | Net PnL: Rs {net_pnl:+,.2f}")
+
+            # Sweep any position still held by Himanshu or Prateek after the cutoff.
+            # This runs unconditionally, not only when the primary book is flat: the
+            # block above closes gautam's symbols, and an account holding a DIFFERENT
+            # symbol would otherwise wait for a later pass to be noticed. Positions
+            # left open overnight is exactly what produced the manual
+            # "EOD Square-Off Sync" entries in the ledgers.
+            if current_time_str >= flat_by:
+                for acc in multi_account_manager.get_all_accounts():
+                    if acc.account_id in ("gautam", "fno"):
+                        continue
+                    for msym in list(acc.open_positions.keys()):
+                        m_cfg = next((w for w in WATCHLIST if w["symbol"] == msym), None)
+                        if not m_cfg or not m_cfg.get("token"):
+                            # Option legs mirrored into an equity ledger belong to the
+                            # F&O desk, which squares them off itself.
+                            continue
+                        m_px = fetch_exit_quote(api, msym, m_cfg["token"],
+                                                m_cfg["exchange"], today_str,
+                                                current_time_str)
+                        if m_px is None or m_px <= 0:
+                            print(f"[SQUARE-OFF DEFERRED] {msym} ({acc.name}): no valid "
+                                  f"exit quote; retrying next pass.")
+                            continue
+                        multi_account_manager.execute_exit_for_all(
+                            msym, m_px,
+                            f"Simulated EOD Square-Off (flat_by {flat_by} reached)",
+                            m_cfg["exchange"])
+                        last_exit_times[msym] = time.time()
+                        print(f"[MULTI-ACCOUNT SQUARE-OFF] {msym} @ Rs {m_px:.2f} "
+                              f"(held by {acc.name})")
 
             if current_time_str >= "15:25":
                 print(f"[MARKET CLOSED] End of session: {current_time_str}")

@@ -489,7 +489,7 @@ def main():
     ap.add_argument("--min-sl-pct", type=float, default=None)
     ap.add_argument("--reward-risk", type=float, default=None)
     ap.add_argument("--min-confluence-score", type=float, default=None)
-    ap.add_argument("--min-confluence-strategies", type=int, default=None)
+    ap.add_argument("--min-confluence-families", type=int, default=None)
     ap.add_argument("--cooldown-bars", type=int, default=None)
     ap.add_argument("--no-entries-after", default=None)
     ap.add_argument("--label", default="replay")
@@ -503,8 +503,8 @@ def main():
         ov["reward_risk"] = a.reward_risk
     if a.min_confluence_score is not None:
         ov["min_confluence_score"] = a.min_confluence_score
-    if a.min_confluence_strategies is not None:
-        ov["min_confluence_strategies"] = a.min_confluence_strategies
+    if a.min_confluence_families is not None:
+        ov["min_confluence_families"] = a.min_confluence_families
     if a.cooldown_bars is not None:
         ov["cooldown_bars"] = a.cooldown_bars
     if a.no_entries_after is not None:

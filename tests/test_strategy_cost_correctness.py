@@ -89,6 +89,60 @@ class TestConfluenceIndependence(unittest.TestCase):
         )
 
 
+class TestDirectionSelection(unittest.TestCase):
+    """
+    evaluate() used `if long_candidates: ... elif short_candidates: ...`, so one
+    weak long trigger returned NO_TRADE and a strong short setup on the same bar
+    was never evaluated. Latent only because allow_short is false today.
+    """
+
+    BARS = {"close": [100.0] * 40, "high": [102.0] * 40, "low": [98.0] * 40,
+            "open": [100.0] * 40, "volume": [1000] * 40}
+
+    @staticmethod
+    def _sig(name, direction):
+        return {"symbol": "X", "exchange": "NSE", "direction": direction,
+                "strategy_name": name, "entry_trigger": 100.0,
+                "proposed_entry_price": 100.0, "stop_loss": 99.0,
+                "target_price": 101.5, "reward_risk_ratio": 1.5}
+
+    def _engine(self, allow_short):
+        from unittest.mock import Mock
+        e = StrategyEngine({
+            "strategy_mode": "CONFLUENCE", "min_confluence_families": 2,
+            "min_confluence_score": 65.0, "allow_short": allow_short,
+            "enabled_strategies": ["VWAP_PULLBACK", "TREND_MOMENTUM", "ORB",
+                                   "RELATIVE_STRENGTH_BREAKOUT"]})
+        # one weak long (TREND only), three short setups spanning three families
+        e.evaluate_vwap_pullback = Mock(return_value=self._sig("VWAP_PULLBACK", "LONG"))
+        e.evaluate_trend_momentum = Mock(return_value=self._sig("TREND_MOMENTUM", "SHORT"))
+        e.evaluate_orb = Mock(return_value=self._sig("ORB", "SHORT"))
+        e.evaluate_relative_strength_breakout = Mock(
+            return_value=self._sig("RELATIVE_STRENGTH_BREAKOUT", "SHORT"))
+        return e
+
+    def test_strong_short_is_not_suppressed_by_a_weak_long(self):
+        sig = self._engine(allow_short=True).evaluate("X", self.BARS)
+        self.assertEqual(sig["direction"], "SHORT")
+        self.assertGreaterEqual(sig["confluence_score"], 65.0)
+
+    def test_shorts_stay_disabled_when_configured_off(self):
+        sig = self._engine(allow_short=False).evaluate("X", self.BARS)
+        self.assertEqual(sig["direction"], "NO_TRADE")
+
+    def test_two_qualifying_opposite_setups_produce_no_trade(self):
+        from unittest.mock import Mock
+        e = StrategyEngine({
+            "strategy_mode": "CONFLUENCE", "min_confluence_families": 1,
+            "min_confluence_score": 35.0, "allow_short": True,
+            "enabled_strategies": ["VWAP_PULLBACK", "ORB"]})
+        e.evaluate_vwap_pullback = Mock(return_value=self._sig("VWAP_PULLBACK", "LONG"))
+        e.evaluate_orb = Mock(return_value=self._sig("ORB", "SHORT"))
+        sig = e.evaluate("X", self.BARS)
+        self.assertEqual(sig["direction"], "NO_TRADE")
+        self.assertIn("Conflicting", sig["setup_description"])
+
+
 class TestCostViabilityGate(unittest.TestCase):
     def setUp(self):
         self.cfg = {
@@ -194,6 +248,61 @@ class TestFnoGuards(unittest.TestCase):
     def test_expiry_day_contracts_are_excluded(self):
         import fno_trader
         self.assertGreaterEqual(fno_trader.MIN_DAYS_TO_EXPIRY, 2)
+
+
+class TestInstrumentClassification(unittest.TestCase):
+    """
+    'Is this a derivative?' was duplicated across risk_engine, ledger,
+    multi_live_trader and the dashboard as `endswith(("CE","PE"))` plus a
+    hardcoded allow-list of equity names. BAJFINANCE was on nobody's list.
+    """
+
+    def setUp(self):
+        from instrument_kind import is_derivative_symbol, is_option_position
+        self.is_deriv = is_derivative_symbol
+        self.is_opt_pos = is_option_position
+
+    def test_equity_tickers_ending_in_ce_or_pe_are_not_derivatives(self):
+        for sym in ("BAJFINANCE", "RELIANCE", "RELIANCE_BSE", "GLAXO", "ONGC"):
+            self.assertFalse(self.is_deriv(sym), f"{sym} misread as a derivative")
+
+    def test_real_option_symbols_are_derivatives(self):
+        for sym in ("SBIN29DEC261140CE", "BSE26DEC4050PE", "TITAN29DEC264750PE",
+                    "BANKNIFTY26DEC52000CE", "NIFTY 25000 CE"):
+            self.assertTrue(self.is_deriv(sym), f"{sym} misread as cash equity")
+
+    def test_every_live_watchlist_symbol_classifies_as_equity(self):
+        import multi_live_trader
+        for w in multi_live_trader.build_watchlist():
+            self.assertFalse(
+                self.is_deriv(w["symbol"]),
+                f"{w['symbol']} is in the equity watchlist but classifies as a "
+                f"derivative, which routes it through the wrong cost model and "
+                f"the wrong position-limit bucket")
+
+    def test_explicit_option_type_field_wins(self):
+        self.assertTrue(self.is_opt_pos({"symbol": "SBIN", "option_type": "CE"}))
+        self.assertFalse(self.is_opt_pos({"symbol": "BAJFINANCE"}))
+
+    def test_cost_gate_charges_option_cost_only_to_options(self):
+        from risk_engine import RiskEngine
+        r = RiskEngine({"allow_options": True})
+        self.assertGreater(r.option_round_trip_cost_pct, r.round_trip_cost_pct)
+
+        def verdict(sym):
+            px = 1000.0
+            risk = round(px * 0.0070, 2)
+            return r.evaluate_order_risk(
+                symbol=sym, side="BUY", entry_price=px,
+                stop_loss=round(px - risk, 2), target_price=round(px + risk * 1.5, 2),
+                available_cash=1000000.0, daily_realized_loss=0.0,
+                current_trades_count=0, current_open_positions_count=0,
+                today_orders_count=0, deployed_cash=0.0)
+
+        self.assertTrue(verdict("BAJFINANCE")["passed"],
+                        "BAJFINANCE must be charged the equity round trip")
+        self.assertFalse(verdict("SBIN29DEC261140CE")["passed"],
+                         "a 1.05% target cannot clear the option round trip")
 
 
 class TestWatchlistSingleSource(unittest.TestCase):

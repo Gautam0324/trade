@@ -28,5 +28,5 @@ historical_data/
 trader/historical_data/*.csv
 trader/historical_data/*.json
 *.backup_phase2_1
-validation/final_run.json
-validation/*_run.json
+trader/validation/final_run.json
+trader/validation/*_run.json

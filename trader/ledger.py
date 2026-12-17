@@ -17,6 +17,9 @@ import time
 import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from instrument_kind import is_derivative_symbol, is_option_position
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 LEDGER_PATH = BASE_DIR / "trader" / "ledger.json"
 CONFIG_PATH = BASE_DIR / "trader" / "config.json"
@@ -155,10 +158,10 @@ def record_trade_entry(symbol, side, qty, price, exchange="NSE", entry_reason="S
             return False, f"Insufficient free cash! Available: ₹{free_cash:,.2f}, Needed: ₹{invested:,.2f}"
 
         # 2. Max open positions check (separate Cash Equity vs F&O options)
-        is_opt_sym = str(symbol).upper().endswith(("CE", "PE"))
+        is_opt_sym = is_derivative_symbol(symbol)
         relevant_open = [
             p for p in ledger.get("open_positions", [])
-            if bool(p.get("option_type") or str(p.get("symbol", "")).upper().endswith(("CE", "PE"))) == is_opt_sym
+            if is_option_position(p) == is_opt_sym
         ]
         if len(relevant_open) >= max_open:
             return False, f"Maximum open positions reached ({len(relevant_open)}/{max_open})"

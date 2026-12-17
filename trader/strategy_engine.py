@@ -705,6 +705,29 @@ class StrategyEngine:
         regime_bullish = (regime == "TRENDING_UP")
         regime_bearish = (regime == "TRENDING_DOWN")
 
+        # Choose which side to evaluate by strength, not by order. The branches
+        # below were `if long... elif short...`, so a single weak long trigger
+        # returned NO_TRADE and a three-family short setup on the same bar was
+        # never looked at. That stayed hidden only because allow_short is false.
+        if long_candidates and short_candidates:
+            l_score, _lc, l_fams = self._score_candidates(long_candidates, regime_bullish)
+            s_score, _sc, s_fams = self._score_candidates(short_candidates, regime_bearish)
+            l_qualifies = (len(l_fams) >= self.min_confluence_families
+                           and l_score >= self.min_confluence_score)
+            s_qualifies = (self.allow_short
+                           and len(s_fams) >= self.min_confluence_families
+                           and s_score >= self.min_confluence_score)
+            # Both sides firing at once is itself a contradiction; only let the
+            # clearly stronger, qualifying side through.
+            if s_qualifies and not l_qualifies:
+                long_candidates = []
+            elif l_qualifies and s_qualifies:
+                return self._empty_signal(
+                    symbol, exchange, "CONFLUENCE",
+                    f"Conflicting qualifying setups on the same bar "
+                    f"(long {l_score:.0f} vs short {s_score:.0f}): no trade"
+                )
+
         if len(long_candidates) >= 1:
             score, contributing, families = self._score_candidates(
                 long_candidates, regime_bullish

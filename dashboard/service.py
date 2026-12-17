@@ -31,6 +31,8 @@ sys.path.insert(0, str(BASE_DIR / "trader"))
 sys.path.insert(0, str(BASE_DIR / "trader-scanner"))
 sys.path.insert(0, str(BASE_DIR / "trader-alerts"))
 
+from instrument_kind import is_derivative_symbol, is_option_position
+
 # Cache live quotes in memory for 15 seconds to avoid rate limiting
 quote_cache = {}
 QUOTE_CACHE_TTL = 15
@@ -262,7 +264,7 @@ def fetch_live_quote_data(symbol, token=None, exchange=None):
             pass
 
     # 2. F&O Options Contract (CE/PE or exchange NFO/BFO)
-    is_option = clean_sym.endswith("CE") or clean_sym.endswith("PE") or exchange in ("NFO", "BFO")
+    is_option = is_derivative_symbol(clean_sym) or exchange in ("NFO", "BFO")
     if is_option:
         c_info = get_fno_contract_by_symbol(clean_sym)
         opt_token = token or c_info.get("token") or get_fno_token_by_symbol(clean_sym)
@@ -522,7 +524,7 @@ def compute_dashboard_metrics(account_id="gautam"):
         quote = None
 
         # Determine if option contract
-        is_option = p.get("option_type") or sym.endswith("CE") or sym.endswith("PE")
+        is_option = is_option_position(p)
         c_info = get_fno_contract_by_symbol(sym) if is_option else {}
         pos_token = p.get("token") or c_info.get("token") or (get_fno_token_by_symbol(sym) if is_option else None)
         pos_exch = p.get("exchange") or c_info.get("exchange") or ("BFO" if is_option and c_info.get("exchange") == "BFO" else ("NFO" if is_option else "NSE"))
@@ -621,7 +623,8 @@ def compute_dashboard_metrics(account_id="gautam"):
     total_fees = sum(float(t.get("fees", 0.0)) for t in closed_trades)
 
     # Segment Breakdown: F&O vs Cash
-    fno_trades = [t for t in closed_trades if t.get("symbol", "").endswith(("CE", "PE")) or "OPT" in t.get("id", "")]
+    fno_trades = [t for t in closed_trades
+                  if is_derivative_symbol(t.get("symbol", "")) or "OPT" in t.get("id", "")]
     cash_trades = [t for t in closed_trades if t not in fno_trades]
 
     fno_wins = [t for t in fno_trades if float(t.get("pnl", 0)) > 0]
@@ -1275,7 +1278,7 @@ def close_account_position(account_id="gautam", symbol_or_id="", exit_price=None
         sym = pos.get("symbol", symbol_or_id)
         qty = int(pos.get("qty", pos.get("quantity", 1)))
         ep = float(pos.get("entry_price", 0.0))
-        is_option = pos.get("option_type") or sym.endswith("CE") or sym.endswith("PE") or "OPT" in pos.get("id", "")
+        is_option = is_option_position(pos) or "OPT" in pos.get("id", "")
 
         xp = 0.0
         if exit_price and float(exit_price) > 0:

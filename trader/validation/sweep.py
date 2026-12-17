@@ -25,12 +25,15 @@ VARIANTS = [
     ("A baseline 0.70%SL 1.5R conf>=2",
      {}, "current live config after today's commit"),
 
-    ("B confluence needs 3 agreeing",
-     {"min_confluence_strategies": 3},
-     "is the 65-pt score a no-op? does real independence help?"),
+    ("B confluence needs 3 families",
+     {"min_confluence_families": 3},
+     "does requiring a third independent family help?"),
 
-    ("C confluence needs 4 agreeing",
-     {"min_confluence_strategies": 4}, "stricter still"),
+    # 3 families already scores 85, so a threshold of 85 is not stricter than B.
+    # 105 forces three families AND regime alignment (85 + 20).
+    ("C 3 families AND regime aligned",
+     {"min_confluence_families": 3, "min_confluence_score": 105.0},
+     "stricter still: three families AND a matching regime"),
 
     ("D SL 1.2% 1.5R",
      {"min_sl_pct": 0.012}, "is the stop inside noise?"),
@@ -49,15 +52,15 @@ VARIANTS = [
 
     ("H SL 1.2% 2.0R conf>=3",
      {"min_sl_pct": 0.012, "reward_risk": 2.0,
-      "min_confluence_strategies": 3}, "combined"),
+      "min_confluence_families": 3}, "combined"),
 
     ("I SL 1.2% 2.0R conf>=3 stop 12:30",
      {"min_sl_pct": 0.012, "reward_risk": 2.0,
-      "min_confluence_strategies": 3,
+      "min_confluence_families": 3,
       "no_entries_after": "12:30"}, "combined + time filter"),
 
     ("J cooldown 12 bars conf>=3",
-     {"min_confluence_strategies": 3, "cooldown_bars": 12},
+     {"min_confluence_families": 3, "cooldown_bars": 12},
      "does per-symbol churn matter?"),
 ]
 
@@ -100,6 +103,23 @@ def main():
                   key=lambda r: -r[1]["expectancy"])[:4]
     for label, m, _ in best:
         print(f"  {label:34s} {m['by_reason']}")
+
+    # A variant can show a positive number and still be nothing. Run every one
+    # through the same gate the live trader uses, so a small-sample or
+    # EOD-drift-driven result cannot be mistaken for an edge.
+    try:
+        from preflight import evaluate as gate_evaluate
+    except ImportError:
+        return
+    print("\npre-flight gate verdict per variant:")
+    for label, m, _ in rows:
+        if not m.get("n"):
+            continue
+        passed, reasons = gate_evaluate(m)
+        eod = (m["by_reason"].get("EOD", [0, 0])[0]
+               + m["by_reason"].get("EOD_FORCED", [0, 0])[0])
+        note = "PASS" if passed else "FAIL: " + "; ".join(reasons)
+        print(f"  {label:34s} (EOD {100*eod/m['n']:.0f}% of exits) {note}")
 
 
 if __name__ == "__main__":

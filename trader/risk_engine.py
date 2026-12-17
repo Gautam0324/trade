@@ -15,6 +15,12 @@ Paper trading defaults:
 
 import math
 import datetime
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+from instrument_kind import is_derivative_symbol, is_option_position
+
 
 class RiskEngine:
     def __init__(self, config=None):
@@ -45,6 +51,10 @@ class RiskEngine:
         # min_reward_cost_multiple times that cost or it is not worth taking.
         self.round_trip_cost_pct = float(
             self.config.get("round_trip_cost_pct", 0.00111))
+        # Same idea for options, where the all-in round trip measured 0.608% of
+        # premium notional: per-leg charges are fixed while the premium is small.
+        self.option_round_trip_cost_pct = float(
+            self.config.get("option_round_trip_cost_pct", 0.00608))
         self.min_reward_cost_multiple = float(
             self.config.get("min_reward_cost_multiple", 6.0))
 
@@ -100,16 +110,7 @@ class RiskEngine:
 
         # 3. Futures / Options / Derivatives validation
         sym_upper = symbol.upper()
-        # Option contracts have CE / PE at the end (e.g. RELIANCE24OCT1200CE or NIFTY 25000 CE), or contain FUT/FUTURES/OPT
-        is_derivative = (
-            sym_upper.endswith("CE") or sym_upper.endswith("PE") or
-            " CE" in sym_upper or " PE" in sym_upper or
-            "FUT" in sym_upper or "OPT" in sym_upper
-        )
-        # Exclude standard equity tickers that happen to contain 'OPT' or end in 'CE' (like RELIANCE)
-        EQUITY_SYMBOLS = {"RELIANCE", "RELIANCE_BSE", "TCS", "TCS_BSE", "INFY", "HDFCBANK", "HDFCBANK_BSE", "JPL", "JINDALSTEL"}
-        if sym_upper in EQUITY_SYMBOLS:
-            is_derivative = False
+        is_derivative = is_derivative_symbol(symbol)
         if is_derivative and not self.allow_options:
             return {
                 "passed": False,
@@ -231,7 +232,14 @@ class RiskEngine:
         # straight to costs, which is what turned a break-even gross book into a
         # large net loss. Refuse any trade whose planned reward does not clear the
         # round trip by the configured multiple.
-        rt_cost_per_share = entry_p * self.round_trip_cost_pct
+        # Options cost far more to round-trip as a share of notional than cash
+        # equity does: measured 0.608% of premium on this book against 0.111% of
+        # turnover on stock, because the per-leg charges are fixed while the
+        # premium is small. Using the equity figure for an option would make this
+        # gate roughly 5.7x too lenient on exactly the instrument that bled most.
+        cost_pct = (self.option_round_trip_cost_pct if is_derivative
+                    else self.round_trip_cost_pct)
+        rt_cost_per_share = entry_p * cost_pct
         if rt_cost_per_share > 0 and reward_per_share < (
             rt_cost_per_share * self.min_reward_cost_multiple
         ):
@@ -240,10 +248,10 @@ class RiskEngine:
                 "quantity": 0,
                 "reasons": [
                     f"Reward ({reward_per_share:.2f}/share, "
-                    f"{100*reward_per_share/entry_p:.3f}%) does not clear round-trip cost "
-                    f"({rt_cost_per_share:.2f}/share, "
-                    f"{100*self.round_trip_cost_pct:.3f}%) by the required "
-                    f"{self.min_reward_cost_multiple:.1f}x"
+                    f"{100*reward_per_share/entry_p:.3f}%) does not clear the "
+                    f"{'option' if is_derivative else 'equity'} round-trip cost "
+                    f"({rt_cost_per_share:.2f}/share, {100*cost_pct:.3f}%) by the "
+                    f"required {self.min_reward_cost_multiple:.1f}x"
                 ]
             }
 
@@ -333,10 +341,8 @@ class RiskEngine:
         daily_realized_loss = sum(float(t.get("pnl", 0.0)) for t in today_trades)
 
         # Separate Cash Equity vs F&O Option positions so F&O trades don't starve Equity signals
-        is_option_order = bool(str(symbol).upper().endswith(("CE", "PE")))
-        def _is_option_pos(p):
-            s = str(p.get("symbol", "")).upper()
-            return bool(p.get("option_type") or s.endswith("CE") or s.endswith("PE"))
+        is_option_order = is_derivative_symbol(symbol)
+        _is_option_pos = is_option_position
 
         relevant_open_positions = [
             p for p in open_positions if _is_option_pos(p) == is_option_order
