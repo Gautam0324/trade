@@ -342,5 +342,13 @@ class TestExitAndSessionControls(unittest.TestCase):
         self.assertFalse(is_option_position_record({"symbol": "RELIANCE"}))
         self.assertFalse(is_option_position_record({"symbol": "TATASTEEL"}))
 
+    def test_upgraded_watchlist_excludes_chronic_bleeders(self):
+        """Upgraded Equity WATCHLIST must exclude chronic losing tickers JPL, TCS, and INFY."""
+        from multi_live_trader import WATCHLIST
+        syms = {w["symbol"] for w in WATCHLIST}
+        self.assertNotIn("JPL", syms)
+        self.assertNotIn("TCS", syms)
+        self.assertNotIn("INFY", syms)
+
 if __name__ == "__main__":
     unittest.main()

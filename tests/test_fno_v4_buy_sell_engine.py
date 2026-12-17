@@ -552,6 +552,39 @@ class TestFnoV4BuySellEngine(unittest.TestCase):
         self.assertTrue(conflict)
         self.assertIn("ICICIBANK", reason)
 
+    def test_fno_focused_universe_15m_htf_and_equity_account_isolation(self):
+        """Upgraded F&O filters: SBIN/RELIANCE focus, ADX>=25, 15m HTF bias, and Himanshu/Prateek isolated."""
+        from unittest.mock import patch
+        from trader import fno_trader
+
+        self.assertEqual(fno_trader.FNO_ACTIVE_SCAN_SYMBOLS, {"SBIN", "RELIANCE"})
+        self.assertEqual(fno_trader.FNO_MIRROR_ACCOUNTS, {"gautam"})
+        self.assertGreaterEqual(fno_trader.FNO_MIN_ENTRY_ADX, 25.0)
+
+        # Build 75 rising 5m bars -> 25 15m bars -> BULLISH HTF bias
+        bull_5m = []
+        for idx in range(75):
+            day = 15 + (idx // 30)
+            m_tot = 9 * 60 + 15 + ((idx % 30) * 5)
+            hh, mm = m_tot // 60, m_tot % 60
+            p = 1000.0 + idx * 2.0
+            bull_5m.append([f"2026-12-{day:02d}T{hh:02d}:{mm:02d}:00+05:30", p - 0.5, p + 1.0, p - 1.0, p, 1000])
+        self.assertEqual(fno_trader.compute_15m_htf_bias(bull_5m), "BULLISH")
+
+        # Broadcast entry must only touch gautam, not himanshu or prateek
+        mock_accounts = {
+            "gautam": {"name": "Gautam", "ledger_file": "ledger.json", "capital": 1000000.0},
+            "himanshu": {"name": "Himanshu", "ledger_file": "ledger_himanshu.json", "capital": 1000000.0},
+            "prateek": {"name": "Prateek", "ledger_file": "ledger_prateek.json", "capital": 1000000.0},
+            "fno": {"name": "F&O", "ledger_file": "ledger_fno.json", "capital": 200000.0},
+        }
+        pos_rec = {"symbol": "SBIN29DEC261090CE", "option_type": "CE", "entry_price": 18.0, "qty": 750, "entry_spot": 1088.0, "underlying": "SBIN", "sl_price": 15.3, "target_price": 23.4, "reason": "Test"}
+        with patch("trader.fno_trader.get_all_active_accounts", return_value=mock_accounts), \
+             patch("trader.fno_trader.locked_ledger_transaction") as mock_lock:
+            fno_trader.broadcast_option_entry_to_accounts(pos_rec, 13500.0)
+            mock_lock.assert_called_once()
+            self.assertEqual(mock_lock.call_args[0][0].name, "ledger.json")
+
 
 if __name__ == "__main__":
     unittest.main()

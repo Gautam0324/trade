@@ -71,6 +71,9 @@ ENABLE_INDEX_OPTIONS = False  # Set to True only if explicitly intending to trad
 # Strategy Mode: BUY_ONLY, BUY_AND_SELL, or SELL_ONLY
 FNO_TRADING_MODE = "BUY_ONLY"  # Directional Option Buying: Bullish -> BUY CE, Bearish -> BUY PE (prevents inverted SELL PE / SELL CE confusion)
 ALLOW_NAKED_OPTION_SELLING = True  # Requires strict SPAN+Exposure margin check before placement
+FNO_ACTIVE_SCAN_SYMBOLS = {"SBIN", "RELIANCE"}  # Focus F&O entries on liquid winners (avoid choppy BSE/ICICIBANK/HDFCBANK/TITAN)
+FNO_MIRROR_ACCOUNTS = {"gautam"}  # Isolate Himanshu & Prateek pure Equity ledgers from F&O option entries
+FNO_MIN_ENTRY_ADX = 25.0  # Skip sideways chop; require strong directional trend (>=25 ADX)
 
 INDEX_UNIVERSE = [
     {"name": "NIFTY", "symbol": "NIFTY 50", "token": "99926000", "exchange": "NSE", "step": 50, "default_lot": 65, "is_index": True},
@@ -516,10 +519,60 @@ def get_all_active_accounts():
             pass
     return {}
 
+def compute_15m_htf_bias(bars_5m: list) -> str:
+    """
+    Aggregates completed 5m bars into 15m bars and returns 'BULLISH', 'BEARISH', or 'NEUTRAL'
+    using 15m EMA20 and Supertrend(10, 3.0) to filter sideways choppy option entries.
+    """
+    if not bars_5m or len(bars_5m) < 30:
+        return "NEUTRAL"
+    buckets = {}
+    for b in bars_5m:
+        ts_raw = str(b[0])
+        if "T" in ts_raw:
+            dpart, tpart = ts_raw.split("T")[0], ts_raw.split("T")[1][:5]
+        elif " " in ts_raw:
+            dpart, tpart = ts_raw.split(" ")[0], ts_raw.split(" ")[1][:5]
+        else:
+            continue
+        try:
+            hh, mm = map(int, tpart.split(":"))
+        except Exception:
+            continue
+        m15 = (mm // 15) * 15
+        bkey = f"{dpart}T{hh:02d}:{m15:02d}"
+        o, h, l, c = float(b[1]), float(b[2]), float(b[3]), float(b[4])
+        if bkey not in buckets:
+            buckets[bkey] = [o, h, l, c]
+        else:
+            cur = buckets[bkey]
+            cur[1] = max(cur[1], h)
+            cur[2] = min(cur[2], l)
+            cur[3] = c
+    keys = sorted(buckets.keys())
+    if len(keys) < 21:
+        return "NEUTRAL"
+    # Exclude latest bucket in case it is mid-15m formation; use completed 15m bars
+    comp_keys = keys[:-1] if len(keys) >= 22 else keys
+    h15 = [buckets[k][1] for k in comp_keys]
+    l15 = [buckets[k][2] for k in comp_keys]
+    c15 = [buckets[k][3] for k in comp_keys]
+    try:
+        ema20 = indicators.calculate_ema(c15, 20)[-1]
+        st = indicators.calculate_supertrend(h15, l15, c15, 10, 3.0)["direction"][-1]
+        if ema20 is not None and st is not None:
+            if c15[-1] >= ema20 and st == 1:
+                return "BULLISH"
+            if c15[-1] < ema20 and st == -1:
+                return "BEARISH"
+    except Exception:
+        pass
+    return "NEUTRAL"
+
 def broadcast_option_entry_to_accounts(pos_record: dict, investment: float):
     accounts = get_all_active_accounts()
     for acc_id, acc_info in accounts.items():
-        if acc_id == "fno":
+        if acc_id == "fno" or acc_id not in FNO_MIRROR_ACCOUNTS:
             continue
         
         cid = acc_info.get("telegram_chat_id")
@@ -665,12 +718,13 @@ def broadcast_option_exit_to_accounts(opt_sym: str, exit_price: float, reason: s
             print(f"[F&O {user_name}] Exit recorded in {ledger_fname} | Net: Rs {net_pnl:+.2f}")
             return trade_record
 
+        exit_committed = None
         try:
-            locked_ledger_transaction(ledger_file, _update_exit)
+            exit_committed = locked_ledger_transaction(ledger_file, _update_exit)
         except Exception as e:
             print(f"[F&O {user_name}] Ledger exit error: {e}")
 
-        if cid:
+        if cid and exit_committed:
             try:
                 net_pnl = net_pnl_holder[0]
                 pnl_emoji = "🟢" if net_pnl >= 0 else "🔴"
@@ -688,7 +742,7 @@ def broadcast_option_exit_to_accounts(opt_sym: str, exit_price: float, reason: s
 def update_open_option_on_all_ledgers(opt_sym: str, cur_p: float):
     accounts = get_all_active_accounts()
     for acc_id, acc_info in accounts.items():
-        if acc_id == "fno":
+        if acc_id == "fno" or acc_id not in FNO_MIRROR_ACCOUNTS:
             continue
         ledger_fname = acc_info.get("ledger_file", f"ledger_{acc_id}.json" if acc_id != "gautam" else "ledger.json")
         ledger_file = BASE_DIR / "trader" / ledger_fname
@@ -1029,6 +1083,12 @@ class FnoOptionsTrader:
                     # Signal Evaluation ONLY on freshly closed 5-minute bar (between 10:00 and 14:30)
                     has_open = any(p.get("underlying") == uname for p in self.open_positions.values())
                     if is_new_5m_bar and not has_open and "10:00" <= time_str < "14:30":
+                        if FNO_ACTIVE_SCAN_SYMBOLS and not idx_info.get("is_index") and uname not in FNO_ACTIVE_SCAN_SYMBOLS:
+                            continue
+
+                        if adx_val is None or adx_val < FNO_MIN_ENTRY_ADX:
+                            print(f"[F&O TREND GUARD] {uname} ADX ({adx_val or 0:.1f}) < {FNO_MIN_ENTRY_ADX:.0f}. Skipping sideways chop.")
+                            continue
                         if len(self.open_positions) >= MAX_CONCURRENT_POSITIONS:
                             print(f"[F&O RISK GUARD] Max concurrent positions ({MAX_CONCURRENT_POSITIONS}) reached across desk. Skipping entry on {uname}.")
                             continue
@@ -1097,6 +1157,13 @@ class FnoOptionsTrader:
                         )
 
                         if sig.should_trade:
+                            htf_15m_bias = compute_15m_htf_bias(completed)
+                            is_bull_opt = (sig.option_type == "CE" and sig.action == "BUY") or (sig.option_type == "PE" and sig.action == "SELL")
+                            is_bear_opt = (sig.option_type == "PE" and sig.action == "BUY") or (sig.option_type == "CE" and sig.action == "SELL")
+                            if (is_bull_opt and htf_15m_bias != "BULLISH") or (is_bear_opt and htf_15m_bias != "BEARISH"):
+                                print(f"[F&O 15m HTF GUARD] Blocked {sig.action} {sig.option_type} on {uname}: 15m HTF bias is {htf_15m_bias}")
+                                continue
+
                             has_eq_conflict, eq_conflict_reason = has_opposite_equity_position(uname, sig.action, sig.option_type)
                             if has_eq_conflict:
                                 print(f"[F&O CONFLICT GUARD] Blocked {sig.action} {sig.option_type} on {uname}: {eq_conflict_reason}")

@@ -60,11 +60,8 @@ from risk import TickRiskMonitor, DailyRiskState
 from account_manager import MultiAccountManager
 
 WATCHLIST = [
-    # Gautam's Watchlist
-    {"symbol": "JPL", "token": "766830", "exchange": "NSE", "name": "JPL (Newly Listed)"},
-    {"symbol": "TCS", "token": "11536", "exchange": "NSE", "name": "Tata Consultancy Services"},
+    # Gautam's Upgraded Watchlist (chronic bleeders JPL/TCS/INFY removed)
     {"symbol": "RELIANCE", "token": "2885", "exchange": "NSE", "name": "Reliance Industries"},
-    {"symbol": "INFY", "token": "1594", "exchange": "NSE", "name": "Infosys"},
     {"symbol": "HDFCBANK", "token": "1333", "exchange": "NSE", "name": "HDFC Bank"},
     # Himanshu's Watchlist
     {"symbol": "SBIN", "token": "3045", "exchange": "NSE", "name": "State Bank of India"},
@@ -901,8 +898,8 @@ def run_multi_symbol_trader():
 
                             est_sl = ps["stop_loss"]
                             risk_pts = abs(c - est_sl)
-                            # Enforce minimum 0.45% stop distance so 1m candle wicks & ~0.09% statutory fees don't choke winners
-                            min_risk_pts = round(c * 0.0045, 2)
+                            # Enforce minimum 0.70% stop distance (+1.05% target at 1.5R) to reduce wick stops & fee drag
+                            min_risk_pts = round(c * 0.0070, 2)
                             if risk_pts < min_risk_pts:
                                 risk_pts = min_risk_pts
                                 est_sl = round(c - risk_pts if side == "BUY" else c + risk_pts, 2)
@@ -919,7 +916,7 @@ def run_multi_symbol_trader():
 
                             # 2b. Check watchlist routing & Central Risk Gate Evaluation
                             gautam_acc = multi_account_manager.get_account("gautam")
-                            gautam_wl = [s.upper() for s in (gautam_acc.watchlist if gautam_acc and gautam_acc.watchlist else ["JPL", "TCS", "RELIANCE", "INFY", "HDFCBANK"])]
+                            gautam_wl = [s.upper() for s in (gautam_acc.watchlist if gautam_acc and gautam_acc.watchlist else ["LT", "AXISBANK", "ICICIBANK", "ITC", "RELIANCE", "HDFCBANK", "SBIN"])]
                             is_gautam_symbol = (sym.upper() in gautam_wl)
 
                             if is_gautam_symbol:

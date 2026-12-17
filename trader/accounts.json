@@ -10,14 +10,13 @@
       "risk_state_file": "daily_risk_state.json",
       "status": "ACTIVE",
       "watchlist": [
-        "JPL",
-        "TCS",
+        "LT",
+        "AXISBANK",
+        "ICICIBANK",
+        "ITC",
         "RELIANCE",
-        "INFY",
         "HDFCBANK",
-        "SBIN",
-        "IDEA",
-        "BSE"
+        "SBIN"
       ],
       "linked_at": "2026-11-03 17:14:32"
     },
@@ -62,11 +61,8 @@
       "risk_state_file": "daily_risk_fno.json",
       "status": "ACTIVE",
       "watchlist": [
-        "NIFTY 50",
-        "BANKNIFTY",
-        "IDEA",
-        "HDFCBANK",
-        "BSE"
+        "SBIN",
+        "RELIANCE"
       ]
     }
   }
