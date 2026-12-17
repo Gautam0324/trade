@@ -1,0 +1,59 @@
+{
+  "passed": false,
+  "reasons": [
+    "net expectancy Rs -476.43/trade is not above Rs 0.00",
+    "gross expectancy Rs -230.27/trade shows no edge even before costs: the entry signal, not the cost model, is the problem",
+    "only 30% of sessions profitable (limit 45%)"
+  ],
+  "thresholds": {
+    "min_trades": 60,
+    "min_expectancy": 0.0,
+    "min_gross_expectancy": 0.0,
+    "max_fee_share_of_gross": 0.5,
+    "min_profitable_day_share": 0.45
+  },
+  "metrics": {
+    "label": "PRE-FLIGHT (out-of-sample replay)",
+    "n": 142,
+    "net_pnl": -67652.62,
+    "gross_pnl": -32698.01,
+    "fees": 34954.61,
+    "win_rate": 39.44,
+    "gross_win_rate": 42.96,
+    "avg_win": 1387.1,
+    "avg_loss": -1689.88,
+    "payoff": 0.821,
+    "gross_payoff": 0.98,
+    "expectancy": -476.43,
+    "gross_expectancy": -230.27,
+    "breakeven_wr_needed": 54.92,
+    "trading_days": 60,
+    "trades_per_day": 2.37,
+    "winning_days": 16,
+    "losing_days": 37,
+    "max_daily_dd": 77674.71,
+    "return_pct": -6.765,
+    "fee_share_of_gross": 1.07,
+    "by_reason": {
+      "EOD": [
+        64,
+        519.06
+      ],
+      "STOP": [
+        56,
+        -116188.59
+      ],
+      "TARGET": [
+        22,
+        48016.91
+      ]
+    }
+  },
+  "funnel": {
+    "signals": 417,
+    "confirmed": 142,
+    "risk_blocked": 8,
+    "unconfirmed": 267
+  },
+  "evaluated_at": "2026-12-17T10:41:20.977736+00:00"
+}

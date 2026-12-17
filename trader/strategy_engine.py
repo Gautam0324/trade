@@ -54,8 +54,24 @@ sys.path.insert(0, str(TRADER_DIR))
 import indicators
 from regime import detect_market_regime
 
+# Strategies inside one family are driven by the SAME underlying condition
+# (e.g. "price is above its moving averages in an uptrend"). Two members of one
+# family agreeing is one piece of evidence, not two. Counting them separately is
+# what made the old confluence score pass on ~24% of all bars.
+STRATEGY_FAMILIES = {
+    "EMA_CHANNEL": "TREND",
+    "TREND_MOMENTUM": "TREND",
+    "TREND_PULLBACK_RECLAIM": "TREND",
+    "VWAP_PULLBACK": "TREND",
+    "BREAKOUT_RETEST": "STRUCTURE",
+    "ORB": "STRUCTURE",
+    "FAILED_BREAKDOWN": "STRUCTURE",
+    "RELATIVE_STRENGTH_BREAKOUT": "RELATIVE",
+}
+
+
 class StrategyEngine:
-    VERSION = "2.0.0"
+    VERSION = "2.1.0"
 
     def __init__(self, config=None):
         self.config = config or {}
@@ -65,6 +81,8 @@ class StrategyEngine:
             "RELATIVE_STRENGTH_BREAKOUT", "EMA_CHANNEL", "VWAP_PULLBACK", "ORB", "TREND_MOMENTUM"
         ])
         self.min_confluence_score = float(self.config.get("min_confluence_score", 65.0))
+        # Independent confirmations are counted by FAMILY, not by strategy name.
+        self.min_confluence_families = int(self.config.get("min_confluence_families", 2))
         self.min_reward_risk = float(self.config.get("min_reward_risk", 1.5))
         self.allow_short = bool(self.config.get("allow_short", True))
         self.benchmark_symbol = self.config.get("benchmark_symbol", "NIFTY 50")
@@ -587,6 +605,38 @@ class StrategyEngine:
             pass
         return "NEUTRAL"
 
+    def _score_candidates(self, candidates, regime_aligned):
+        """
+        Scores one direction's triggered setups.
+
+        Independence is measured by family: a 'TREND' trigger and a 'STRUCTURE'
+        trigger are two confirmations, while two 'TREND' triggers are one.
+
+        The old implementation also added a flat +10 for
+        reward_risk_ratio >= min_reward_risk. That bonus was unconditional: every
+        sub-strategy derives its target as risk * min_reward_risk, so the test was
+        always true. With it, two same-family setups scored 70 and cleared the
+        65-point gate, which is why the gate never rejected anything. It is gone.
+
+        Returns (score, contributing, families).
+        """
+        if not candidates:
+            return 0.0, [], set()
+
+        families = []
+        for s in candidates:
+            fam = STRATEGY_FAMILIES.get(s.get("strategy_name"), s.get("strategy_name"))
+            if fam not in families:
+                families.append(fam)
+
+        # 35 for the first independent family, 25 for each additional one.
+        score = 35.0 + 25.0 * (len(families) - 1)
+        contributing = [s["strategy_name"] for s in candidates]
+        if regime_aligned:
+            score += 20.0
+            contributing.append("Regime Alignment")
+        return score, contributing, set(families)
+
     def evaluate(self, symbol, bars, exchange="NSE", benchmark_bars=None, or_high=None, or_low=None):
         """
         Dispatches according to configured strategy_mode:
@@ -656,28 +706,19 @@ class StrategyEngine:
         regime_bearish = (regime == "TRENDING_DOWN")
 
         if len(long_candidates) >= 1:
-            score = 35.0  # primary setup
-            contributing = [long_candidates[0]["strategy_name"]]
-            if len(long_candidates) >= 2:
-                score += 25.0 * (len(long_candidates) - 1)
-                contributing.extend([s["strategy_name"] for s in long_candidates[1:]])
-            if regime_bullish:
-                score += 20.0
-                contributing.append(f"Regime Alignment ({regime})")
-            if long_candidates[0].get("reward_risk_ratio", 0) >= self.min_reward_risk:
-                score += 10.0
-                contributing.append(f"Favorable R:R ({long_candidates[0]['reward_risk_ratio']:.2f})")
+            score, contributing, families = self._score_candidates(
+                long_candidates, regime_bullish
+            )
 
             # Check if confluence score threshold is satisfied
             required_score = self.min_confluence_score
-            # If multi-strategy agreement required (min 2 independent triggers)
-            min_independent = int(self.config.get("min_confluence_strategies", 2))
-            has_multi_setup = len(long_candidates) >= min_independent
+            has_multi_setup = len(families) >= self.min_confluence_families
             score_passed = score >= required_score
 
             best_sig = dict(long_candidates[0])
             best_sig["confluence_score"] = round(score, 1)
             best_sig["contributing_conditions"] = contributing
+            best_sig["contributing_families"] = sorted(families)
             best_sig["required_threshold"] = required_score
             best_sig["strategy_name"] = "CONFLUENCE"
 
@@ -698,7 +739,11 @@ class StrategyEngine:
             else:
                 rejections = []
                 if not has_multi_setup:
-                    rejections.append(f"Insufficient independent strategy confirmations ({len(long_candidates)} < {min_independent})")
+                    rejections.append(
+                        f"Insufficient INDEPENDENT confirmations: {len(long_candidates)} setup(s) "
+                        f"span only {len(families)} family/families {sorted(families)} "
+                        f"(need {self.min_confluence_families})"
+                    )
                 if not score_passed:
                     rejections.append(f"Confluence score ({score:.1f}) below threshold ({required_score:.1f})")
                 best_sig["direction"] = "NO_TRADE"
@@ -707,26 +752,18 @@ class StrategyEngine:
                 return best_sig
 
         elif len(short_candidates) >= 1 and self.allow_short:
-            score = 35.0
-            contributing = [short_candidates[0]["strategy_name"]]
-            if len(short_candidates) >= 2:
-                score += 25.0 * (len(short_candidates) - 1)
-                contributing.extend([s["strategy_name"] for s in short_candidates[1:]])
-            if regime_bearish:
-                score += 20.0
-                contributing.append(f"Regime Alignment ({regime})")
-            if short_candidates[0].get("reward_risk_ratio", 0) >= self.min_reward_risk:
-                score += 10.0
-                contributing.append(f"Favorable R:R ({short_candidates[0]['reward_risk_ratio']:.2f})")
+            score, contributing, families = self._score_candidates(
+                short_candidates, regime_bearish
+            )
 
             required_score = self.min_confluence_score
-            min_independent = int(self.config.get("min_confluence_strategies", 2))
-            has_multi_setup = len(short_candidates) >= min_independent
+            has_multi_setup = len(families) >= self.min_confluence_families
             score_passed = score >= required_score
 
             best_sig = dict(short_candidates[0])
             best_sig["confluence_score"] = round(score, 1)
             best_sig["contributing_conditions"] = contributing
+            best_sig["contributing_families"] = sorted(families)
             best_sig["required_threshold"] = required_score
             best_sig["strategy_name"] = "CONFLUENCE"
 
@@ -738,7 +775,11 @@ class StrategyEngine:
             else:
                 rejections = []
                 if not has_multi_setup:
-                    rejections.append(f"Insufficient independent strategy confirmations ({len(short_candidates)} < {min_independent})")
+                    rejections.append(
+                        f"Insufficient INDEPENDENT confirmations: {len(short_candidates)} setup(s) "
+                        f"span only {len(families)} family/families {sorted(families)} "
+                        f"(need {self.min_confluence_families})"
+                    )
                 if not score_passed:
                     rejections.append(f"Confluence score ({score:.1f}) below threshold ({required_score:.1f})")
                 best_sig["direction"] = "NO_TRADE"

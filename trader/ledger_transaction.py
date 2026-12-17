@@ -296,14 +296,52 @@ def locked_ledger_transaction(ledger_path: Path, update_fn, timeout: float = 15.
 
         return result
 
-def _atomic_write_file(filepath: Path, data: dict):
+def _atomic_write_file(filepath: Path, data: dict, replace_attempts: int = 5):
+    """
+    Writes to a sibling .tmp file and atomically replaces the target.
+
+    On Windows os.replace raises PermissionError while any other process holds the
+    target open (the dashboard reads these ledgers), so the replace is retried
+    briefly. Whatever the outcome, the temporary file is removed: leaving it behind
+    is what littered the trader directory with orphaned .tmp_<pid>_<ms> ledger
+    copies, each a full snapshot of a ledger mid-write.
+    """
     filepath = Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = filepath.with_name(f"{filepath.name}.tmp_{os.getpid()}_{int(time.time()*1000)}")
 
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
 
-    os.replace(tmp_path, filepath)
+        last_err = None
+        for attempt in range(replace_attempts):
+            try:
+                os.replace(tmp_path, filepath)
+                return
+            except PermissionError as e:  # target briefly held open by a reader
+                last_err = e
+                time.sleep(0.1 * (attempt + 1))
+        raise last_err if last_err else OSError(f"Could not replace {filepath}")
+    finally:
+        # os.replace consumed tmp_path on success; on any failure path it must not survive.
+        try:
+            if tmp_path.exists():
+                os.remove(tmp_path)
+        except OSError:
+            pass
+
+
+def cleanup_orphaned_tmp_files(directory: Path = None) -> int:
+    """Removes orphaned ledger .tmp_<pid>_<ms> files left by crashed writes."""
+    directory = Path(directory or TRADER_DIR)
+    removed = 0
+    for p in directory.glob("*.tmp_*"):
+        try:
+            p.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed

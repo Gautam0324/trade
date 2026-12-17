@@ -14,6 +14,7 @@ from typing import Dict, Any, List, Optional
 import telegram_bot
 from cost_model import CostModel
 from order_manager import OrderManager, OrderState
+from risk_engine import RiskEngine
 from ledger_transaction import locked_ledger_transaction
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -101,6 +102,66 @@ class MultiAccountManager:
         self.load_accounts()
         return list(self.accounts.values())
 
+    def _load_config(self) -> Dict[str, Any]:
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _size_for_account(self, acc: "AccountPortfolio", symbol: str, side: str,
+                          price: float, stop_loss: float,
+                          target_price: float) -> tuple:
+        """
+        Returns (quantity, reason) for one account, sized by the shared RiskEngine
+        from that account's live ledger, so max_loss_per_trade, daily loss budget,
+        exposure caps and the cost-viability gate all apply to it.
+        """
+        cfg = dict(self._load_config())
+        cfg["budget"] = acc.capital
+
+        try:
+            with open(acc.ledger_file, "r", encoding="utf-8") as f:
+                led = json.load(f)
+        except Exception:
+            led = {}
+
+        today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+        history = led.get("trade_history", [])
+        today_trades = [t for t in history
+                        if t.get("date") == today_str or t.get("exit_date") == today_str]
+        open_list = led.get("open_positions", [])
+        deployed = sum(float(p.get("entry_price", 0.0))
+                       * float(p.get("qty", p.get("quantity", 0)))
+                       for p in open_list)
+        realized = float(led.get("realized_pnl", 0.0))
+        free_cash = float(led.get("free_cash", acc.capital))
+
+        engine = RiskEngine(cfg)
+        verdict = engine.evaluate_order_risk(
+            symbol=symbol,
+            side=side,
+            entry_price=price,
+            stop_loss=stop_loss,
+            target_price=target_price,
+            available_cash=free_cash,
+            daily_realized_loss=sum(float(t.get("pnl", 0.0)) for t in today_trades),
+            current_trades_count=len(today_trades),
+            current_open_positions_count=len(open_list),
+            unrealized_loss=0.0,
+            existing_symbols=[p.get("symbol") for p in open_list],
+            today_orders_count=len(today_trades) + len(open_list),
+            deployed_cash=deployed,
+        )
+        if not verdict.get("passed"):
+            return 0, "; ".join(verdict.get("reasons", ["risk engine rejected"]))
+        qty = int(verdict.get("quantity", 0))
+        if qty <= 0:
+            return 0, "risk engine sized 0"
+        return qty, (f"risk-sized {qty} @ planned risk "
+                     f"Rs {verdict.get('planned_risk', 0):,.2f} "
+                     f"(realized so far Rs {realized:,.2f})")
+
     def execute_entry_for_all(
         self,
         symbol: str,
@@ -109,10 +170,24 @@ class MultiAccountManager:
         stop_loss: float,
         target_price: float,
         strategy_name: str,
-        base_qty: int = 100
+        base_qty: int = None
     ) -> List[Dict[str, Any]]:
+        """
+        base_qty is deprecated and ignored. Quantity is sized per account by the
+        shared RiskEngine from that account's own ledger state, so every account
+        risks the same rupee amount per trade.
+
+        The previous fixed base_qty=100 meant risk per trade scaled with share
+        price instead of with the stop distance: 100 shares of TATASTEEL risked
+        ~Rs 73 while 100 shares of LT risked ~Rs 1,922 on the identical signal, so
+        the book was dominated by whichever expensive name happened to trigger,
+        and max_loss_per_trade was never enforced for these accounts at all.
+        """
         self.load_accounts()
         results = []
+        if base_qty is not None:
+            print("[MULTI-ACCOUNT] base_qty is deprecated and ignored; "
+                  "sizing comes from RiskEngine per account.")
 
         for acc_id, acc in self.accounts.items():
             if acc_id in ("gautam", "fno"):
@@ -136,7 +211,16 @@ class MultiAccountManager:
                 except Exception:
                     pass
 
-            required_cash = round(price * base_qty, 2)
+            # Size this account's order from its OWN ledger state, using the same
+            # RiskEngine that governs the primary account.
+            sized_qty, size_reason = self._size_for_account(
+                acc, symbol, side, price, stop_loss, target_price
+            )
+            if sized_qty <= 0:
+                print(f"[TRADE BLOCKED - {acc.name}] {symbol}: {size_reason}")
+                continue
+
+            required_cash = round(price * sized_qty, 2)
             order_id = f"ORD-{acc_id[:3].upper()}-{int(time.time() * 1000)}-{symbol}"
             pos_id = f"POS-{acc_id[:3].upper()}-{int(time.time() * 1000)}-{symbol}"
 
@@ -145,8 +229,8 @@ class MultiAccountManager:
                 "order_id": order_id,
                 "symbol": symbol,
                 "side": side,
-                "quantity": base_qty,
-                "qty": base_qty,
+                "quantity": sized_qty,
+                "qty": sized_qty,
                 "entry_price": price,
                 "amount": required_cash,
                 "invested": required_cash,
@@ -186,7 +270,7 @@ class MultiAccountManager:
                 f"🚀 <b>ENTRY EXECUTED [{acc.name}]</b>\n\n"
                 f"📈 <b>Stock:</b> {symbol} ({side})\n"
                 f"💰 <b>Price:</b> ₹{price:.2f}\n"
-                f"📦 <b>Qty:</b> {base_qty}\n"
+                f"📦 <b>Qty:</b> {sized_qty}\n"
                 f"🎯 <b>Target:</b> ₹{target_price:.2f}\n"
                 f"🛑 <b>Stop Loss:</b> ₹{stop_loss:.2f}\n"
                 f"🧠 <b>Strategy:</b> {strategy_name}"

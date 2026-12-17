@@ -39,6 +39,15 @@ class RiskEngine:
         # Slippage & Estimated Brokerage (0.05% round-trip brokerage + taxes)
         self.estimated_cost_pct = float(self.config.get("estimated_cost_pct", 0.05)) / 100.0
 
+        # Cost-viability gate. round_trip_cost_pct is the all-in cost of entering
+        # and exiting one unit, as a fraction of notional; 0.00111 is the measured
+        # median on this book from CostModel. A trade must offer a reward at least
+        # min_reward_cost_multiple times that cost or it is not worth taking.
+        self.round_trip_cost_pct = float(
+            self.config.get("round_trip_cost_pct", 0.00111))
+        self.min_reward_cost_multiple = float(
+            self.config.get("min_reward_cost_multiple", 6.0))
+
     def evaluate_order_risk(self, symbol, side, entry_price, stop_loss, target_price,
                             available_cash, daily_realized_loss, current_trades_count,
                             current_open_positions_count, unrealized_loss=0.0,
@@ -200,12 +209,42 @@ class RiskEngine:
             }
 
         rr_ratio = reward_per_share / max(0.001, risk_per_share)
-        # Rounding tolerance of 1e-4 prevents 1.49999 floating-point rejection
-        if round(rr_ratio, 2) + 1e-4 < round(self.min_reward_risk, 2):
+        # Target prices are rounded to paise before they reach this gate, so the
+        # reward can be understated by up to half a paise. On a low-priced stock
+        # that is a large fraction of the stop distance: at entry 50.00 with a
+        # 0.70% stop, risk is 0.35 and a target of 50.525 rounds to 50.52, giving
+        # rr 1.49 for geometry that was constructed as exactly 1.5R. A flat 1e-4
+        # tolerance rejected those valid signals. Scale the tolerance with the
+        # rounding granularity instead.
+        rr_tolerance = max(1e-4, 0.005 / max(0.001, risk_per_share))
+        if round(rr_ratio, 2) + rr_tolerance < round(self.min_reward_risk, 2):
             return {
                 "passed": False,
                 "quantity": 0,
                 "reasons": [f"Reward-to-risk ratio ({rr_ratio:.2f}) is below minimum required ({self.min_reward_risk:.2f})"]
+            }
+
+        # 6b. Cost-viability gate.
+        # Measured round-trip cost on this book is ~0.111% of notional (brokerage,
+        # STT on the sell leg, exchange + SEBI charges, GST, stamp duty, modelled
+        # slippage). A target only 0.30% away therefore hands ~37% of the reward
+        # straight to costs, which is what turned a break-even gross book into a
+        # large net loss. Refuse any trade whose planned reward does not clear the
+        # round trip by the configured multiple.
+        rt_cost_per_share = entry_p * self.round_trip_cost_pct
+        if rt_cost_per_share > 0 and reward_per_share < (
+            rt_cost_per_share * self.min_reward_cost_multiple
+        ):
+            return {
+                "passed": False,
+                "quantity": 0,
+                "reasons": [
+                    f"Reward ({reward_per_share:.2f}/share, "
+                    f"{100*reward_per_share/entry_p:.3f}%) does not clear round-trip cost "
+                    f"({rt_cost_per_share:.2f}/share, "
+                    f"{100*self.round_trip_cost_pct:.3f}%) by the required "
+                    f"{self.min_reward_cost_multiple:.1f}x"
+                ]
             }
 
         # 7. Position sizing formula:

@@ -57,7 +57,12 @@ class TestFnoStockOptionsEngine:
         """Verify that hardened noise-tolerant risk parameters and paper execution remain enforced."""
         assert fno_trader.STOP_LOSS_PCT == 0.15, "Stop-Loss must be 15%"
         assert fno_trader.TARGET_PCT == 0.30, "Target must be 30%"
-        assert fno_trader.BREAKEVEN_LOCK_PCT == 0.12, "Breakeven lock must be +12%"
+        # The lock must arm beyond the stop distance and below the target. At the
+        # old +12% (inside the 15% stop band) ordinary premium noise closed winners
+        # at cost, so each one was booked as a fee-sized loss.
+        assert fno_trader.STOP_LOSS_PCT < fno_trader.BREAKEVEN_LOCK_PCT < fno_trader.TARGET_PCT, (
+            f"Breakeven lock {fno_trader.BREAKEVEN_LOCK_PCT} must sit between the "
+            f"stop {fno_trader.STOP_LOSS_PCT} and the target {fno_trader.TARGET_PCT}")
         assert fno_trader.MAX_CONCURRENT_POSITIONS == 3, "Max concurrent positions must be capped at 3"
 
     def test_4_index_options_toggle(self):

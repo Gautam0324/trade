@@ -47,7 +47,9 @@ class TestFnoV4AuditVerification:
         """Verify that active fno_trader uses hardened 15% SL, 30% target, and breakeven locking."""
         assert fno_trader.STOP_LOSS_PCT == 0.15, "Hardened SL must be 15% to survive market noise"
         assert fno_trader.TARGET_PCT == 0.30, "Hardened Target must be 30% (1:2 R:R)"
-        assert fno_trader.BREAKEVEN_LOCK_PCT == 0.12, "Breakeven lock must be active at +12%"
+        assert fno_trader.STOP_LOSS_PCT < fno_trader.BREAKEVEN_LOCK_PCT < fno_trader.TARGET_PCT, (
+            f"Breakeven lock {fno_trader.BREAKEVEN_LOCK_PCT} must arm beyond the stop "
+            f"and inside the target, or noise closes winners at cost")
 
     def test_3_config_vs_runtime_discrepancy_phantom_indicators(self):
         """Verify V3 baseline lacked VWAP/RSI/ADX while V4 fno_trader now computes VWAP, RSI, and ADX."""

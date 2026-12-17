@@ -96,12 +96,22 @@ STOCK_FNO_UNIVERSE = [
 ACTIVE_FNO_UNIVERSE = (INDEX_UNIVERSE if ENABLE_INDEX_OPTIONS else []) + STOCK_FNO_UNIVERSE
 INDICES = ACTIVE_FNO_UNIVERSE  # Backward-compatible alias
 
-# Hardened Risk Parameters: 15% Stop-Loss (survives noise), 30% Target (1:2 R:R), +12% Breakeven Lock
+# Hardened Risk Parameters: 15% Stop-Loss (survives noise), 30% Target (1:2 R:R)
 V3_STOP_LOSS_PCT = 0.05
 V3_TARGET_PCT = 0.15
 STOP_LOSS_PCT = 0.15
 TARGET_PCT = 0.30
-BREAKEVEN_LOCK_PCT = 0.12
+
+# Breakeven lock must sit well inside the target, not next to the stop.
+# At the old 0.12 it triggered after a +12% run while the target was +30% and the
+# stop -15%: any 12% give-back (ordinary premium noise, well inside the stop band)
+# then closed the trade at cost and the round trip was booked as a fee-sized loss.
+# 0.22 only arms once most of the distance to target is made.
+BREAKEVEN_LOCK_PCT = 0.22
+
+# Minimum days to expiry at entry. Buying ATM premium on or next to expiry day
+# pays maximum theta and gamma for a 5-minute directional read.
+MIN_DAYS_TO_EXPIRY = 2
 MAX_CONCURRENT_POSITIONS = 3
 FNO_MAX_DAILY_LOSS = 10000.0  # Hard F&O daily loss kill-switch (INR)
 ENABLE_SUPERTREND_REVERSAL_EXIT = False  # Disabled: 1-min Supertrend flicker causes instant 0% churn & fee bleeding
@@ -187,8 +197,13 @@ def resolve_atm_contract(underlying: str, spot_price: float, option_type: str = 
         except Exception:
             return datetime.date.max
 
-    future_opts = [c for c in opts if parse_exp(c) >= today_dt]
+    # Skip contracts expiring today or tomorrow: on those, premium decay and gamma
+    # dominate the directional signal this engine is trading.
+    min_expiry = today_dt + datetime.timedelta(days=MIN_DAYS_TO_EXPIRY)
+    future_opts = [c for c in opts if parse_exp(c) >= min_expiry]
     if not future_opts:
+        print(f"[F&O EXPIRY GUARD] {underlying}: no {option_type} contract with at least "
+              f"{MIN_DAYS_TO_EXPIRY} day(s) to expiry. Skipping.")
         return None
 
     # Sort by expiry to pick nearest expiry
@@ -638,8 +653,8 @@ def broadcast_option_entry_to_accounts(pos_record: dict, investment: float):
                     f"💰 <b>Premium Price:</b> ₹{pos_record['entry_price']:.2f}\n"
                     f"📦 <b>Lot Size:</b> {pos_record['qty']} Shares\n"
                     f"💵 <b>Deployed Amount:</b> ₹{investment:,.2f}\n"
-                    f"🛑 <b>Stop-Loss (-5%):</b> ₹{pos_record['sl_price']:.2f}\n"
-                    f"🏁 <b>Target (+15%):</b> ₹{pos_record['target_price']:.2f} (1:3 R:R)\n"
+                    f"🛑 <b>Stop-Loss (-{int(STOP_LOSS_PCT*100)}%):</b> ₹{pos_record['sl_price']:.2f}\n"
+                    f"🏁 <b>Target (+{int(TARGET_PCT*100)}%):</b> ₹{pos_record['target_price']:.2f} (1:{TARGET_PCT/STOP_LOSS_PCT:.0f} R:R)\n"
                     f"🧠 <b>Strategy Reason:</b> {pos_record['reason']}"
                 )
                 telegram_bot.send_telegram_message(msg, chat_id=cid)
@@ -1632,7 +1647,7 @@ class FnoOptionsTrader:
             f"💰 <b>Execution Premium:</b> ₹{premium:.2f}\n"
             f"📦 <b>Lot Size:</b> {qty} Shares\n"
             f"💵 <b>Margin / Exposure:</b> ₹{margin_needed:,.2f} ({margin_meta.get('margin_type')})\n"
-            f"🛑 <b>Stop-Loss (15%):</b> ₹{sl_price:.2f}\n"
+            f"🛑 <b>Stop-Loss ({int(STOP_LOSS_PCT*100)}%):</b> ₹{sl_price:.2f}\n"
             f"🏁 <b>Target (30%):</b> ₹{tgt_price:.2f}\n"
             f"🧠 <b>Strategy Reason:</b> {reason}"
         )

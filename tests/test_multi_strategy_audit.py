@@ -25,10 +25,10 @@ from multi_live_trader import filter_completed_candles, evaluate_position_exit
 
 class TestMultiStrategyConfluence(unittest.TestCase):
     def test_confluence_rejected_with_single_strategy(self):
-        """Proves one signal alone cannot pass when min_confluence_strategies=2."""
+        """Proves one signal alone cannot pass when two families are required."""
         cfg = {
             "strategy_mode": "CONFLUENCE",
-            "min_confluence_strategies": 2,
+            "min_confluence_families": 2,
             "min_confluence_score": 65.0,
             "enabled_strategies": ["EMA_CHANNEL", "ORB", "TREND_MOMENTUM"]
         }
@@ -50,15 +50,20 @@ class TestMultiStrategyConfluence(unittest.TestCase):
         sig = engine.evaluate("TCS", bars)
 
         self.assertEqual(sig["direction"], "NO_TRADE")
-        self.assertTrue(any("Insufficient independent strategy confirmations" in r for r in sig["rejection_reasons"]))
+        self.assertTrue(any("Insufficient INDEPENDENT confirmations" in r for r in sig["rejection_reasons"]))
 
     def test_confluence_accepted_with_multi_strategies(self):
-        """Proves multiple independent strategies meeting score pass confluence."""
+        """Proves multiple INDEPENDENT strategies meeting score pass confluence.
+
+        EMA_CHANNEL and TREND_MOMENTUM both belong to the TREND family and are
+        therefore a single confirmation; pairing them is what let the old gate
+        pass on nearly a quarter of all bars. Independence needs two families.
+        """
         cfg = {
             "strategy_mode": "CONFLUENCE",
-            "min_confluence_strategies": 2,
+            "min_confluence_families": 2,
             "min_confluence_score": 60.0,
-            "enabled_strategies": ["EMA_CHANNEL", "TREND_MOMENTUM"]
+            "enabled_strategies": ["EMA_CHANNEL", "ORB"]
         }
         engine = StrategyEngine(cfg)
 
@@ -68,9 +73,9 @@ class TestMultiStrategyConfluence(unittest.TestCase):
             "proposed_entry_price": 2445.0, "stop_loss": 2435.0,
             "target_price": 2465.0, "reward_risk_ratio": 2.0
         })
-        engine.evaluate_trend_momentum = Mock(return_value={
+        engine.evaluate_orb = Mock(return_value={
             "symbol": "TCS", "exchange": "NSE", "direction": "LONG",
-            "strategy_name": "TREND_MOMENTUM", "entry_trigger": 2452.0,
+            "strategy_name": "ORB", "entry_trigger": 2452.0,
             "proposed_entry_price": 2445.0, "stop_loss": 2435.0,
             "target_price": 2465.0, "reward_risk_ratio": 2.0
         })
@@ -284,7 +289,7 @@ class TestExitAndSessionControls(unittest.TestCase):
         engine = StrategyEngine({
             "strategy_mode": "CONFLUENCE",
             "enabled_strategies": ["EMA_CHANNEL", "TREND_MOMENTUM"],
-            "min_confluence_strategies": 1,
+            "min_confluence_families": 1,
             "min_confluence_score": 35.0,
             "allow_short": False,
         })

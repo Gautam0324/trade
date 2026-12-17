@@ -59,21 +59,76 @@ from market_data import (
 from risk import TickRiskMonitor, DailyRiskState
 from account_manager import MultiAccountManager
 
-WATCHLIST = [
-    # Gautam's Upgraded Watchlist (chronic bleeders JPL/TCS/INFY removed)
-    {"symbol": "RELIANCE", "token": "2885", "exchange": "NSE", "name": "Reliance Industries"},
-    {"symbol": "HDFCBANK", "token": "1333", "exchange": "NSE", "name": "HDFC Bank"},
-    # Himanshu's Watchlist
-    {"symbol": "SBIN", "token": "3045", "exchange": "NSE", "name": "State Bank of India"},
-    {"symbol": "ICICIBANK", "token": "4963", "exchange": "NSE", "name": "ICICI Bank"},
-    {"symbol": "LT", "token": "11483", "exchange": "NSE", "name": "Larsen & Toubro"},
-    {"symbol": "TATASTEEL", "token": "3499", "exchange": "NSE", "name": "Tata Steel"},
-    # Prateek's Watchlist
-    {"symbol": "BAJFINANCE", "token": "317", "exchange": "NSE", "name": "Bajaj Finance"},
-    {"symbol": "ITC", "token": "1660", "exchange": "NSE", "name": "ITC Limited"},
-    {"symbol": "AXISBANK", "token": "5900", "exchange": "NSE", "name": "Axis Bank"},
-    {"symbol": "WIPRO", "token": "3787", "exchange": "NSE", "name": "Wipro Limited"}
-]
+# Exchange tokens for every symbol this bot knows how to trade. This is a lookup
+# table, NOT the list of what gets traded.
+EQUITY_TOKENS = {
+    "RELIANCE":   {"token": "2885",  "exchange": "NSE", "name": "Reliance Industries"},
+    "HDFCBANK":   {"token": "1333",  "exchange": "NSE", "name": "HDFC Bank"},
+    "SBIN":       {"token": "3045",  "exchange": "NSE", "name": "State Bank of India"},
+    "ICICIBANK":  {"token": "4963",  "exchange": "NSE", "name": "ICICI Bank"},
+    "LT":         {"token": "11483", "exchange": "NSE", "name": "Larsen & Toubro"},
+    "TATASTEEL":  {"token": "3499",  "exchange": "NSE", "name": "Tata Steel"},
+    "BAJFINANCE": {"token": "317",   "exchange": "NSE", "name": "Bajaj Finance"},
+    "ITC":        {"token": "1660",  "exchange": "NSE", "name": "ITC Limited"},
+    "AXISBANK":   {"token": "5900",  "exchange": "NSE", "name": "Axis Bank"},
+    "WIPRO":      {"token": "3787",  "exchange": "NSE", "name": "Wipro Limited"},
+}
+
+
+def build_watchlist():
+    """
+    Derives the scan list from accounts.json, which is what the dashboard edits
+    and what per-account routing already consults.
+
+    Three places used to describe "what to trade" and they disagreed:
+    a hardcoded list here, a `watchlist` key in config.json that the dashboard
+    wrote and nothing read, and the per-account watchlists in accounts.json. The
+    hardcoded list won, so editing the dashboard silently did nothing, and the bot
+    kept trading names (JPL, TCS, INFY) that had been removed everywhere else.
+    accounts.json is now the only source; config.json's `watchlist` key is
+    dashboard display state and is no longer consulted for trading.
+
+    The F&O desk account is excluded: fno_trader.py owns those symbols.
+    """
+    symbols = []
+    unknown = []
+    try:
+        with open(BASE_DIR / "trader" / "accounts.json", "r", encoding="utf-8") as f:
+            accounts = json.load(f).get("accounts", {})
+    except Exception as e:
+        print(f"[WATCHLIST ERROR] Could not read accounts.json: {e}")
+        accounts = {}
+
+    for acc_id, info in accounts.items():
+        if acc_id == "fno":
+            continue
+        if str(info.get("status", "ACTIVE")).upper() != "ACTIVE":
+            continue
+        for raw in info.get("watchlist", []):
+            sym = str(raw).upper().strip()
+            if not sym:
+                continue
+            if sym not in EQUITY_TOKENS:
+                if sym not in unknown:
+                    unknown.append(sym)
+                continue
+            if sym not in symbols:
+                symbols.append(sym)
+
+    if unknown:
+        print(f"[WATCHLIST] Ignoring {unknown}: no exchange token mapped in "
+              f"EQUITY_TOKENS. Add the token there before trading them.")
+
+    if not symbols:
+        raise RuntimeError(
+            "No tradable symbols resolved from accounts.json. Refusing to start "
+            "rather than silently falling back to a stale hardcoded list."
+        )
+
+    return [{"symbol": s, **EQUITY_TOKENS[s]} for s in symbols]
+
+
+WATCHLIST = build_watchlist()
 
 LEDGER_PATH = BASE_DIR / "trader" / "ledger.json"
 CONFIG_PATH = BASE_DIR / "trader" / "config.json"
@@ -457,20 +512,79 @@ def fetch_exit_quote(api, symbol, token, exchange, today_str, current_time_str):
     return None
 
 # -------------------------------------------------------------------------
+# PRE-FLIGHT GATE
+# -------------------------------------------------------------------------
+
+def check_preflight(cfg):
+    """
+    Refuses to start when the current build has not demonstrated positive
+    out-of-sample expectancy.
+
+    Until now every parameter change went straight to the live session, so a
+    strategy with no measurable edge ran for weeks while an unrelated accounting
+    bug made the equity curve look profitable. Run
+    `python validation/preflight.py` to produce the verdict this reads.
+
+    Set "require_preflight_pass": false in config.json to override, which is
+    legitimate for deliberately observing a known-losing build, but it should be
+    a conscious decision rather than the default.
+    """
+    if not bool(cfg.get("require_preflight_pass", True)):
+        print("[PRE-FLIGHT OVERRIDDEN] require_preflight_pass is false in config. "
+              "Trading a build whose edge has NOT been verified.")
+        return True
+
+    result_path = BASE_DIR / "trader" / "validation" / "preflight_result.json"
+    if not result_path.exists():
+        print("[PRE-FLIGHT MISSING] No validation/preflight_result.json found.")
+        print("  Run:  python validation/preflight.py")
+        return False
+
+    try:
+        with open(result_path, "r", encoding="utf-8") as f:
+            verdict = json.load(f)
+    except Exception as e:
+        print(f"[PRE-FLIGHT UNREADABLE] {e}")
+        return False
+
+    if verdict.get("passed"):
+        m = verdict.get("metrics", {})
+        print(f"[PRE-FLIGHT PASS] expectancy Rs {m.get('expectancy', 0):+,.2f}/trade "
+              f"over {m.get('n', 0)} out-of-sample trades "
+              f"(evaluated {verdict.get('evaluated_at', 'unknown')})")
+        return True
+
+    print("[PRE-FLIGHT FAIL] This build must not trade. Reasons:")
+    for r in verdict.get("reasons", ["unknown"]):
+        print(f"  - {r}")
+    print("  Fix the strategy, re-run validation/preflight.py, or set "
+          "require_preflight_pass=false to override deliberately.")
+    return False
+
+
+# -------------------------------------------------------------------------
 # MAIN MULTI-SYMBOL TRADING LOOP
 # -------------------------------------------------------------------------
 
 def run_multi_symbol_trader():
-    acquire_instance_lock()
-
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         cfg = json.load(f)
+
+    if not check_preflight(cfg):
+        print("\nAborting: refusing to trade an unvalidated or failing build.")
+        sys.exit(1)
+
+    acquire_instance_lock()
 
     capital = float(cfg.get("budget", 1000000.0))
     flat_by = cfg.get("flat_by", "15:20")
     no_entries_after = cfg.get("no_entries_after", "14:30")
     signal_timeframe = str(cfg.get("candle_timeframe", "5m")).lower()
     enable_st_exit = bool(cfg.get("enable_supertrend_exit", False))
+    # Stop/target geometry. Kept in config so the live bot, the risk engine and the
+    # replay harness cannot drift apart the way the hardcoded 0.0070 did.
+    min_sl_pct = float(cfg.get("min_sl_pct", 0.0070))
+    reward_risk = float(cfg.get("min_reward_risk", 1.5))
 
     risk_engine = RiskEngine(cfg)
     strategy_engine = StrategyEngine(cfg)
@@ -571,6 +685,7 @@ def run_multi_symbol_trader():
     multi_account_manager = MultiAccountManager(cost_model=cost_model)
 
     def on_tick_risk_exit(exit_event):
+        nonlocal capital
         sym = exit_event["symbol"]
         pos = open_positions.pop(sym, None)
         if not pos:
@@ -582,17 +697,35 @@ def run_multi_symbol_trader():
         gross_pnl = roundtrip["gross_pnl"]
         fees = roundtrip["total_costs"]
         net_pnl = roundtrip["net_pnl"]
-        order_manager.record_position_exit(sym, exit_price, exit_reason, fees=fees)
+        exit_record = order_manager.record_position_exit(sym, exit_price, exit_reason, fees=fees)
         daily_risk_state.record_trade_completion(net_pnl)
         multi_account_manager.execute_exit_for_all(sym, exit_price, exit_reason, exch)
         last_exit_times[sym] = time.time()
+
+        # Keep session accounting in step with the bar-driven exit path. Without
+        # this, tick-triggered stops were missing from trades_today and from
+        # `capital`, so the day's realized PnL shown in alerts and used by the
+        # recovery path silently drifted away from the ledger.
+        capital += net_pnl
+        if not exit_record:
+            exit_record = {
+                "symbol": sym, "side": pos["side"], "entry_time": pos.get("entry_time", "N/A"),
+                "exit_time": datetime.datetime.now().strftime("%H:%M"),
+                "entry_price": pos["entry_price"], "exit_price": exit_price,
+                "qty": pos["quantity"], "gross_pnl": gross_pnl, "fees": fees,
+                "pnl": net_pnl, "reason": exit_reason,
+                "date": today_str, "exit_date": today_str
+            }
+        trades_today.append(exit_record)
+
         print(f"[TICK RISK EXIT EXECUTED] {pos['side']} {sym} @ Rs {exit_price:.2f} | Reason: {exit_reason} | Net PnL: Rs {net_pnl:+,.2f}")
         try:
             telegram_bot.send_exit_alert({
                 "symbol": sym, "qty": pos["quantity"], "entry_price": pos["entry_price"],
                 "exit_price": exit_price, "peak_price": exit_price,
                 "reason": exit_reason, "free_cash": capital,
-                "realized_pnl": net_pnl, "currency": "INR", "exchange": exch
+                "realized_pnl": sum(t.get("pnl", 0.0) for t in trades_today),
+                "currency": "INR", "exchange": exch
             })
         except Exception as te:
             print(f"[TELEGRAM ALERT ERROR] {te}")
@@ -622,7 +755,41 @@ def run_multi_symbol_trader():
                 time.sleep(30)
                 continue
 
-            # Check Session Cutoff (flat_by): Square off any open positions at real market quote
+            # Check Session Cutoff (flat_by): Square off any open positions at real market quote.
+            # `open_positions` holds only the primary (gautam) book. Guarding the whole
+            # block on it meant that when gautam was flat but Himanshu/Prateek still held
+            # stock, the cutoff never ran for them and their positions had to be closed
+            # by hand the next day (see the "EOD Square-Off Sync" entries in the ledgers).
+            # Run the cutoff whenever ANY account is still holding.
+            if current_time_str >= flat_by:
+                multi_still_open = any(
+                    acc.open_positions for acc in multi_account_manager.get_all_accounts()
+                )
+                if multi_still_open and not open_positions:
+                    print(f"[SESSION CUTOFF] Reached flat_by ({flat_by}). Primary book is flat; "
+                          f"squaring off remaining multi-account positions...")
+                    for acc in multi_account_manager.get_all_accounts():
+                        for msym in list(acc.open_positions.keys()):
+                            m_cfg = next((w for w in WATCHLIST if w["symbol"] == msym), None)
+                            if not m_cfg or not m_cfg.get("token"):
+                                print(f"[SKIP SQUARE-OFF] No equity token for {msym}; "
+                                      f"deferring to F&O desk.")
+                                continue
+                            m_px = fetch_exit_quote(
+                                api, msym, m_cfg["token"], m_cfg["exchange"],
+                                today_str, current_time_str
+                            )
+                            if m_px is None or m_px <= 0:
+                                print(f"[SQUARE-OFF DEFERRED] {msym}: no valid exit quote; "
+                                      f"will retry on next loop.")
+                                continue
+                            multi_account_manager.execute_exit_for_all(
+                                msym, m_px,
+                                f"Simulated EOD Square-Off (flat_by {flat_by} reached)",
+                                m_cfg["exchange"]
+                            )
+                            last_exit_times[msym] = time.time()
+
             if current_time_str >= flat_by and open_positions:
                 print(f"[SESSION CUTOFF] Reached flat_by ({flat_by}). Executing genuine square-off for {len(open_positions)} open positions...")
                 for sym in list(open_positions.keys()):
@@ -898,12 +1065,15 @@ def run_multi_symbol_trader():
 
                             est_sl = ps["stop_loss"]
                             risk_pts = abs(c - est_sl)
-                            # Enforce minimum 0.70% stop distance (+1.05% target at 1.5R) to reduce wick stops & fee drag
-                            min_risk_pts = round(c * 0.0070, 2)
+                            # Minimum stop distance, so the stop sits outside routine noise
+                            # and the resulting target is large enough to clear round-trip
+                            # costs. Driven by config, not a literal, because the same
+                            # number has to be used by the replay harness.
+                            min_risk_pts = round(c * min_sl_pct, 2)
                             if risk_pts < min_risk_pts:
                                 risk_pts = min_risk_pts
                                 est_sl = round(c - risk_pts if side == "BUY" else c + risk_pts, 2)
-                            est_tgt = round(c + (risk_pts * 1.5) if side == "BUY" else c - (risk_pts * 1.5), 2)
+                            est_tgt = round(c + (risk_pts * reward_risk) if side == "BUY" else c - (risk_pts * reward_risk), 2)
                             sig_id = ps.get("signal_id", f"SIG-{sym}-{side}-{sig_time}")
 
                             # 2a. Atomic admission check via OrderManager
@@ -975,7 +1145,7 @@ def run_multi_symbol_trader():
                                         if st_res.get("status") == "COMPLETE" and st_res.get("fill_price", 0) > 0:
                                             fill_price = float(st_res["fill_price"])
                                             est_sl = round(fill_price - risk_pts if side == "BUY" else fill_price + risk_pts, 2)
-                                            est_tgt = round(fill_price + (risk_pts * 1.5) if side == "BUY" else fill_price - (risk_pts * 1.5), 2)
+                                            est_tgt = round(fill_price + (risk_pts * reward_risk) if side == "BUY" else fill_price - (risk_pts * reward_risk), 2)
                                         sl_side = "SELL" if side == "BUY" else "BUY"
                                         sl_res = broker_adapter.place_stop_loss_order(sym, token, sl_side, qty, est_sl, product_type="INTRADAY", exchange=exch)
                                         if sl_res.get("success"):

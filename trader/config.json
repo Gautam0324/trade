@@ -62,10 +62,9 @@
   "benchmark_symbol": "NIFTY 50",
   "allow_bse": true,
   "blocked_exchanges": [],
-  "watchlist": [
-    "SBIN",
-    "IDEA",
-    "HDFCBANK",
-    "BSE"
-  ]
+  "min_sl_pct": 0.007,
+  "min_confluence_families": 2,
+  "round_trip_cost_pct": 0.00111,
+  "min_reward_cost_multiple": 6.0,
+  "watchlist": []
 }
