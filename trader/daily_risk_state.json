@@ -1,9 +1,9 @@
 {
-  "date": "2026-12-11",
-  "trade_count": 13,
-  "order_count": 15,
-  "realized_loss": 6485.959999999998,
-  "realized_pnl": 412.05000000000115,
+  "date": "2026-12-17",
+  "trade_count": 1,
+  "order_count": 3,
+  "realized_loss": 2184.12,
+  "realized_pnl": -2184.12,
   "kill_switch_triggered": false,
   "kill_switch_reason": null
 }

@@ -1,122 +1,5 @@
 [
   {
-    "timestamp": "2026-10-27 08:56:35 IST",
-    "action": "START_BOT_DAEMON",
-    "details": {
-      "pid": 4772
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-10-30 10:36:14 IST",
-    "action": "MANUAL_CLOSE_POSITION",
-    "details": {
-      "symbol": "JPL",
-      "exit_price": 1410.6
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-02 11:55:56 IST",
-    "action": "MANUAL_CLOSE_POSITION",
-    "details": {
-      "symbol": "RELIANCE",
-      "exit_price": 1256.4
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 10:34:04 IST",
-    "action": "MANUAL_CLOSE_POSITION",
-    "details": {
-      "symbol": "JPL",
-      "exit_price": 1403.9
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 10:54:17 IST",
-    "action": "RECONCILE_LEDGER",
-    "details": {
-      "account": "gautam",
-      "file": "ledger.json",
-      "is_valid": true
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 11:28:51 IST",
-    "action": "ADD_TO_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 11:29:51 IST",
-    "action": "REMOVE_FROM_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 12:06:16 IST",
-    "action": "ADD_TO_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 12:06:16 IST",
-    "action": "REMOVE_FROM_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 12:08:47 IST",
-    "action": "ADD_TO_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 12:08:47 IST",
-    "action": "REMOVE_FROM_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 12:20:01 IST",
-    "action": "ADD_TO_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
-    "timestamp": "2026-11-12 12:20:01 IST",
-    "action": "REMOVE_FROM_WATCHLIST",
-    "details": {
-      "account": "gautam",
-      "symbol": "ZOMATO"
-    },
-    "status": "SUCCESS"
-  },
-  {
     "timestamp": "2026-11-12 12:20:42 IST",
     "action": "AUTH_FAILED",
     "details": {
@@ -3116,6 +2999,1159 @@
     "details": {
       "account": "gautam",
       "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-14 10:50:24 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-14 14:59:42 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-14 14:59:42 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-14 15:00:26 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-14 15:00:27 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-16 17:09:56 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-16 17:11:39 IST",
+    "action": "EMERGENCY_SQUAREOFF_TRIGGERED",
+    "details": {
+      "account": "gautam",
+      "closed_positions": 3
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 10:22:58 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 10:22:58 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 10:23:28 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 10:23:28 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 10:55:54 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 14:35:34 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 15:37:01 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 15:37:01 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:44 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:44 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:44 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:44 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:45 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:46 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:46 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:46 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:05:46 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:12 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:12 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:12 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:12 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:12 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:09:13 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:21 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:21 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:21 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:21 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:21 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:22 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:22 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:22 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:22 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:22 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:12:23 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:10 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:10 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:12 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:12 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:16:12 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:10 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:31:11 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:07 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:08 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:09 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:32:09 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "ADD_TO_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "REMOVE_FROM_WATCHLIST",
+    "details": {
+      "account": "gautam",
+      "symbol": "ZOMATO"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:17 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "SUCCESS"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.10"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "198.51.100.20"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_FAILED",
+    "details": {
+      "ip": "127.0.0.1"
+    },
+    "status": "FAILED"
+  },
+  {
+    "timestamp": "2026-12-17 16:35:19 IST",
+    "action": "AUTH_SUCCESS",
+    "details": {
+      "ip": "127.0.0.1"
     },
     "status": "SUCCESS"
   }
