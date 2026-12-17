@@ -321,5 +321,26 @@ class TestExitAndSessionControls(unittest.TestCase):
         self.assertTrue(expired)
         self.assertIn("expired", reason.lower())
 
+    def test_aggregate_1m_to_5m_excludes_incomplete_bucket(self):
+        """1m candles aggregate into completed 5m OHLCV bars and exclude active bucket."""
+        from multi_live_trader import aggregate_1m_to_5m
+        bars_1m = [
+            ["2026-12-16T10:00:00+05:30", 100.0, 102.0, 99.0, 101.0, 10],
+            ["2026-12-16T10:01:00+05:30", 101.0, 105.0, 100.5, 104.0, 20],
+            ["2026-12-16T10:04:00+05:30", 104.0, 104.5, 98.0, 103.0, 15],
+            ["2026-12-16T10:05:00+05:30", 103.0, 106.0, 102.5, 105.5, 30],  # in incomplete bucket
+        ]
+        bars_5m = aggregate_1m_to_5m(bars_1m, cur_5m_bucket="2026-12-16T10:05")
+        self.assertEqual(len(bars_5m), 1)
+        self.assertEqual(bars_5m[0][1:6], [100.0, 105.0, 98.0, 103.0, 45.0])
+
+    def test_is_option_position_record_skips_derivatives_in_equity_recovery(self):
+        """Equity recovery must ignore F&O option positions to prevent empty-token AB1012 errors."""
+        from multi_live_trader import is_option_position_record
+        self.assertTrue(is_option_position_record({"symbol": "BSE26DEC4050PE"}))
+        self.assertTrue(is_option_position_record({"symbol": "RELIANCE29DEC261250PE", "option_type": "PE"}))
+        self.assertFalse(is_option_position_record({"symbol": "RELIANCE"}))
+        self.assertFalse(is_option_position_record({"symbol": "TATASTEEL"}))
+
 if __name__ == "__main__":
     unittest.main()

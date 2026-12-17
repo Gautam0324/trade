@@ -342,6 +342,48 @@ def fetch_benchmark_data(api, today_str, current_time_str, symbol="NIFTY 50", to
         print(f"[BENCHMARK FETCH ERROR] symbol={symbol} ts={current_time_str}: {e}")
     return None
 
+def is_option_position_record(pos: dict) -> bool:
+    """Returns True if a ledger position record represents an F&O derivative rather than Cash Equity."""
+    import re
+    sym = str(pos.get("symbol", "")).upper().strip()
+    if pos.get("option_type"):
+        return True
+    return bool(re.search(r"\d+(CE|PE)$", sym))
+
+def aggregate_1m_to_5m(bars_1m: list, cur_5m_bucket: str = None) -> list:
+    """
+    Aggregates completed 1-minute bars [[ts, o, h, l, c, v], ...] into completed 5-minute OHLCV bars,
+    excluding any bars belonging to the current incomplete cur_5m_bucket (e.g. '2026-12-16T13:25').
+    """
+    buckets = {}
+    for b in bars_1m:
+        ts_raw = str(b[0])
+        if "T" in ts_raw:
+            date_part, time_part = ts_raw.split("T")[0], ts_raw.split("T")[1][:5]
+        elif " " in ts_raw:
+            date_part, time_part = ts_raw.split(" ")[0], ts_raw.split(" ")[1][:5]
+        else:
+            continue
+        try:
+            hh, mm = map(int, time_part.split(":"))
+        except Exception:
+            continue
+        m5 = (mm // 5) * 5
+        bkey = f"{date_part}T{hh:02d}:{m5:02d}"
+        if cur_5m_bucket and bkey >= cur_5m_bucket:
+            continue
+        o, h, l, c = float(b[1]), float(b[2]), float(b[3]), float(b[4])
+        v = float(b[5]) if len(b) > 5 else 0.0
+        if bkey not in buckets:
+            buckets[bkey] = [f"{bkey}:00+05:30", o, h, l, c, v]
+        else:
+            cur = buckets[bkey]
+            cur[2] = max(cur[2], h)
+            cur[3] = min(cur[3], l)
+            cur[4] = c
+            cur[5] += v
+    return [buckets[k] for k in sorted(buckets.keys())]
+
 def is_pending_signal_expired(ps: dict, now_ts: float, candle_count: int, window_candles: int, signal_timeframe: str = "5m") -> tuple:
     """Returns (expired: bool, reason: str) if a pending signal exceeded its bar or wall-clock confirmation window."""
     max_wait_secs = 360.0 if str(signal_timeframe).lower() == "5m" else max(120.0, float(window_candles) * 90.0)
@@ -488,6 +530,8 @@ def run_multi_symbol_trader():
             with open(LEDGER_PATH, "r", encoding="utf-8") as f:
                 saved_ledger = json.load(f)
                 for p in saved_ledger.get("open_positions", []):
+                    if is_option_position_record(p):
+                        continue  # Leave F&O option positions exclusively to fno_trader.py
                     open_positions[p["symbol"]] = {
                         "id": p.get("id"),
                         "symbol": p["symbol"],
@@ -589,8 +633,11 @@ def run_multi_symbol_trader():
                     if not pos:
                         continue
 
-                    # Find token and exchange
+                    # Find token and exchange (skip safely if token unavailable)
                     item_cfg = next((w for w in WATCHLIST if w["symbol"] == sym), {"token": "", "exchange": "NSE"})
+                    if not item_cfg.get("token"):
+                        print(f"[SKIP SQUARE-OFF] Missing token for non-equity symbol {sym}; deferring to F&O desk.")
+                        continue
                     real_exit_price = fetch_exit_quote(api, sym, item_cfg["token"], item_cfg["exchange"], today_str, current_time_str)
 
                     if real_exit_price is None or real_exit_price <= 0:
@@ -992,20 +1039,43 @@ def run_multi_symbol_trader():
                             cur_5m_bucket = f"{today_str}T{hh_n:02d}:{(mm_n // 5) * 5:02d}"
                             if not hasattr(run_multi_symbol_trader, "_last_5m_eval"):
                                 run_multi_symbol_trader._last_5m_eval = {}
+                            if not hasattr(run_multi_symbol_trader, "_5m_seed_cache"):
+                                run_multi_symbol_trader._5m_seed_cache = {}
+                            if not hasattr(run_multi_symbol_trader, "_5m_retry_after"):
+                                run_multi_symbol_trader._5m_retry_after = {}
                             if run_multi_symbol_trader._last_5m_eval.get(sym) == cur_5m_bucket:
                                 continue
-                            lookback_5m = (now - datetime.timedelta(days=5)).strftime("%Y-%m-%d") + " 09:15"
-                            resp_5m = api.getCandleData({
-                                "exchange": exch, "symboltoken": token, "interval": "FIVE_MINUTE",
-                                "fromdate": lookback_5m, "todate": f"{today_str} {current_time_str}"
-                            })
-                            time.sleep(0.5)
-                            if not resp_5m or not resp_5m.get("status") or not resp_5m.get("data"):
-                                continue
-                            bars_5m = [b for b in resp_5m["data"] if b[0][:16] < cur_5m_bucket]
+
+                            # Seed multi-day 5m history ONCE per day, then aggregate live 1m bars locally (prevents AB1021 rate-limit)
+                            seed_entry = run_multi_symbol_trader._5m_seed_cache.get(sym)
+                            if not seed_entry or seed_entry.get("date") != today_str:
+                                if time.time() < run_multi_symbol_trader._5m_retry_after.get(sym, 0.0):
+                                    continue
+                                lookback_5m = (now - datetime.timedelta(days=5)).strftime("%Y-%m-%d") + " 09:15"
+                                resp_5m = api.getCandleData({
+                                    "exchange": exch, "symboltoken": token, "interval": "FIVE_MINUTE",
+                                    "fromdate": lookback_5m, "todate": f"{today_str} {current_time_str}"
+                                })
+                                time.sleep(1.1)
+                                if not resp_5m or not resp_5m.get("status") or not resp_5m.get("data"):
+                                    run_multi_symbol_trader._5m_retry_after[sym] = time.time() + 60.0
+                                    continue
+                                raw_5m = [b for b in resp_5m["data"] if b[0][:16] < cur_5m_bucket]
+                                prior_5m = [b for b in raw_5m if not str(b[0]).startswith(today_str)]
+                                run_multi_symbol_trader._5m_seed_cache[sym] = {
+                                    "date": today_str, "prior": prior_5m, "raw_fallback": raw_5m
+                                }
+                                seed_entry = run_multi_symbol_trader._5m_seed_cache[sym]
+
+                            today_5m = aggregate_1m_to_5m(completed_bars, cur_5m_bucket=cur_5m_bucket)
+                            if today_5m and seed_entry.get("prior"):
+                                bars_5m = seed_entry["prior"] + [b for b in today_5m if str(b[0]).startswith(today_str)]
+                            else:
+                                bars_5m = seed_entry.get("raw_fallback", [])
+
+                            run_multi_symbol_trader._last_5m_eval[sym] = cur_5m_bucket
                             if len(bars_5m) < 35:
                                 continue
-                            run_multi_symbol_trader._last_5m_eval[sym] = cur_5m_bucket
                             eval_bar = bars_5m[-1]
                             eval_time = eval_bar[0].split("T")[1][:5] if "T" in eval_bar[0] else eval_bar[0].split(" ")[1][:5]
                             if not ("09:30" <= eval_time < no_entries_after):
