@@ -585,6 +585,15 @@ class TestFnoV4BuySellEngine(unittest.TestCase):
             mock_lock.assert_called_once()
             self.assertEqual(mock_lock.call_args[0][0].name, "ledger.json")
 
+    def test_should_fetch_fno_symbol_skips_inactive_before_rest_call(self):
+        """Inactive symbols without open positions must be skipped before getCandleData to prevent AB1021 rate limits."""
+        from trader import fno_trader
+        self.assertTrue(fno_trader.should_fetch_fno_symbol("SBIN", False, False, {"SBIN", "RELIANCE"}))
+        self.assertTrue(fno_trader.should_fetch_fno_symbol("RELIANCE", False, False, {"SBIN", "RELIANCE"}))
+        self.assertFalse(fno_trader.should_fetch_fno_symbol("BSE", False, False, {"SBIN", "RELIANCE"}))
+        self.assertFalse(fno_trader.should_fetch_fno_symbol("TITAN", False, False, {"SBIN", "RELIANCE"}))
+        self.assertTrue(fno_trader.should_fetch_fno_symbol("HDFCBANK", False, True, {"SBIN", "RELIANCE"}))
+
 
 if __name__ == "__main__":
     unittest.main()

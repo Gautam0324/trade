@@ -387,5 +387,26 @@ class TestExitAndSessionControls(unittest.TestCase):
         self.assertTrue(cfg.get("require_preflight_pass", True))
         self.assertTrue(check_preflight(cfg))
 
+    def test_build_5m_session_bars_preserves_early_seed_and_merges_live(self):
+        """Seeded morning 5m bars must stay intact when live 1m cache only keeps recent minutes."""
+        from multi_live_trader import build_5m_session_bars, is_benchmark_aligned_for_bar
+        seed_5m = [
+            ["2026-12-17T15:20:00+05:30", 100.0, 101.0, 99.0, 100.5, 500],
+            ["2026-12-18T09:15:00+05:30", 101.0, 103.0, 100.5, 102.0, 1000],
+            ["2026-12-18T11:45:00+05:30", 103.0, 104.0, 102.5, 103.5, 800],
+        ]
+        live_1m = [
+            ["2026-12-18 11:45", 103.0, 104.5, 102.5, 104.0, 600],
+            ["2026-12-18 11:49", 104.0, 105.0, 103.8, 104.8, 400],
+            ["2026-12-18 11:50", 104.8, 105.2, 104.5, 105.0, 300],
+        ]
+        merged = build_5m_session_bars(seed_5m, live_1m, "2026-12-18", cur_5m_bucket="2026-12-18T11:50")
+        self.assertEqual([b[0][:16] for b in merged], [
+            "2026-12-17T15:20", "2026-12-18T09:15", "2026-12-18T11:45"
+        ])
+        self.assertEqual(merged[-1][4], 104.8)  # live 1m aggregate updates 11:45 bucket
+        self.assertTrue(is_benchmark_aligned_for_bar({"timestamp": ["2026-12-18 11:45"]}, merged[-1][0]))
+        self.assertFalse(is_benchmark_aligned_for_bar({"timestamp": ["2026-12-18T11:40:00+05:30"]}, merged[-1][0]))
+
 if __name__ == "__main__":
     unittest.main()

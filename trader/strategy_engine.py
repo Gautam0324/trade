@@ -375,7 +375,9 @@ class StrategyEngine:
         stock_times = bars.get("timestamp", bars.get("time", []))
         bench_times = benchmark_bars.get("timestamp", benchmark_bars.get("time", []))
         if stock_times and bench_times:
-            if stock_times[-1] != bench_times[-1]:
+            st_last = str(stock_times[-1])[:16].replace(" ", "T")
+            bt_last = str(bench_times[-1])[:16].replace(" ", "T")
+            if st_last != bt_last:
                 return self._empty_signal(symbol, exchange, "RELATIVE_STRENGTH_BREAKOUT", f"Benchmark timestamp {bench_times[-1]} unaligned or stale vs stock {stock_times[-1]}")
 
         bench_closes = benchmark_bars["close"]

@@ -116,6 +116,15 @@ MAX_CONCURRENT_POSITIONS = 3
 FNO_MAX_DAILY_LOSS = 10000.0  # Hard F&O daily loss kill-switch (INR)
 ENABLE_SUPERTREND_REVERSAL_EXIT = False  # Disabled: 1-min Supertrend flicker causes instant 0% churn & fee bleeding
 
+def should_fetch_fno_symbol(uname: str, is_index: bool, has_open: bool, active_scan_symbols=None) -> bool:
+    """Skip REST candle fetches for inactive F&O symbols unless a position is already open."""
+    if has_open or is_index:
+        return True
+    if not active_scan_symbols:
+        return True
+    return uname in active_scan_symbols
+
+
 def has_opposite_equity_position(underlying: str, action: str, option_type: str, equity_ledger_path=None) -> tuple:
     """
     Prevents opening an F&O position directly opposite an active Cash Equity position
@@ -1002,6 +1011,9 @@ class FnoOptionsTrader:
                     uname = idx_info["name"]
                     sym = idx_info["symbol"]
                     token = idx_info["token"]
+                    has_open = any(p.get("underlying") == uname for p in self.open_positions.values())
+                    if not should_fetch_fno_symbol(uname, bool(idx_info.get("is_index")), has_open, FNO_ACTIVE_SCAN_SYMBOLS):
+                        continue
 
                     cached_tuple = self._candle_5m_cache.get(uname)
                     if cached_tuple and cached_tuple[0] == cur_5m_bucket:

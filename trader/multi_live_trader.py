@@ -432,6 +432,44 @@ def aggregate_1m_to_5m(bars_1m: list, cur_5m_bucket: str = None) -> list:
             cur[5] += v
     return [buckets[k] for k in sorted(buckets.keys())]
 
+def build_5m_session_bars(seed_5m_bars: list, completed_1m_bars: list, today_str: str, cur_5m_bucket: str = None) -> list:
+    """
+    Combines seeded 5m bars (prior days + early today before live stream started)
+    with locally aggregated 1m->5m bars so intraday VWAP and 20-bar lookbacks
+    never lose earlier morning candles when 1m cache rolls over.
+    """
+    by_bucket = {}
+    for b in (seed_5m_bars or []):
+        if not b or not b[0]:
+            continue
+        bkey = str(b[0])[:16].replace(" ", "T")
+        if cur_5m_bucket and bkey >= cur_5m_bucket:
+            continue
+        by_bucket[bkey] = [
+            f"{bkey}:00+05:30" if len(str(b[0])) <= 16 else str(b[0]),
+            float(b[1]), float(b[2]), float(b[3]), float(b[4]),
+            float(b[5]) if len(b) > 5 else 0.0
+        ]
+
+    today_agg = aggregate_1m_to_5m(completed_1m_bars or [], cur_5m_bucket=cur_5m_bucket)
+    for b in today_agg:
+        if str(b[0]).startswith(today_str):
+            bkey = str(b[0])[:16].replace(" ", "T")
+            by_bucket[bkey] = b
+
+    return [by_bucket[k] for k in sorted(by_bucket.keys())]
+
+
+def is_benchmark_aligned_for_bar(benchmark_bars: dict, stock_bar_ts: str) -> bool:
+    """Returns True when benchmark_bars contains the matching latest bar timestamp."""
+    if not benchmark_bars or not stock_bar_ts:
+        return False
+    b_times = benchmark_bars.get("timestamp", benchmark_bars.get("time", []))
+    if not b_times:
+        return False
+    return str(b_times[-1])[:16].replace(" ", "T") == str(stock_bar_ts)[:16].replace(" ", "T")
+
+
 def is_pending_signal_expired(ps: dict, now_ts: float, candle_count: int, window_candles: int, signal_timeframe: str = "5m") -> tuple:
     """Returns (expired: bool, reason: str) if a pending signal exceeded its bar or wall-clock confirmation window."""
     max_wait_secs = 360.0 if str(signal_timeframe).lower() == "5m" else max(120.0, float(window_candles) * 90.0)
@@ -844,13 +882,30 @@ def run_multi_symbol_trader():
                 print(f"[MARKET CLOSED] End of session: {current_time_str}")
                 break
 
-            # Fetch benchmark data for relative strength calculations (cached for 120 seconds to respect API rate limits)
-            if not last_benchmark_time or (time.time() - last_benchmark_time) > 120:
+            # Refresh benchmark data whenever the 5m bucket changes or benchmark lags behind the closed bar
+            hh_b, mm_b = map(int, current_time_str.split(":"))
+            cur_5m_bucket_loop = f"{today_str}T{hh_b:02d}:{(mm_b // 5) * 5:02d}"
+            bench_iv = "FIVE_MINUTE" if signal_timeframe == "5m" else "ONE_MINUTE"
+            prev_b_ts = (benchmark_bars.get("timestamp") or [""])[-1] if benchmark_bars else ""
+            bench_behind = (
+                signal_timeframe == "5m"
+                and str(prev_b_ts)[:16].replace(" ", "T") < cur_5m_bucket_loop
+                and (
+                    not hasattr(run_multi_symbol_trader, "_last_bench_bucket")
+                    or run_multi_symbol_trader._last_bench_bucket != cur_5m_bucket_loop
+                )
+            )
+            if not last_benchmark_time or (time.time() - last_benchmark_time) > 45 or (bench_behind and (time.time() - last_benchmark_time) > 8):
                 time.sleep(0.6)
-                bench_iv = "FIVE_MINUTE" if signal_timeframe == "5m" else "ONE_MINUTE"
                 new_bench = fetch_benchmark_data(api, today_str, current_time_str, symbol=cfg.get("benchmark_symbol", "NIFTY 50"), interval=bench_iv)
                 if new_bench:
                     benchmark_bars = new_bench
+                    bt_last = str(new_bench["timestamp"][-1])[:16].replace(" ", "T")
+                    # Mark bucket synced once benchmark reflects at least the bar right before cur_5m_bucket_loop
+                    prev_m5_dt = now - datetime.timedelta(minutes=(now.minute % 5) + 5)
+                    expected_last_5m = prev_m5_dt.strftime("%Y-%m-%dT%H:%M")
+                    if bt_last >= expected_last_5m:
+                        run_multi_symbol_trader._last_bench_bucket = cur_5m_bucket_loop
                 last_benchmark_time = time.time()
 
             for item in WATCHLIST:
@@ -864,7 +919,7 @@ def run_multi_symbol_trader():
 
                 try:
                     # 1. Prefer real-time completed candles from V2 CandleStore (WebSocket stream)
-                    cached_candles = candle_store.get_candles(sym, "1m", limit=100)
+                    cached_candles = candle_store.get_candles(sym, "1m", limit=500)
                     if len(cached_candles) >= 10:
                         completed_bars = [[c["timestamp"], c["open"], c["high"], c["low"], c["close"], c["volume"]] for c in cached_candles]
                     else:
@@ -1014,7 +1069,19 @@ def run_multi_symbol_trader():
                     if sym in pending_signals:
                         ps = pending_signals[sym]
                         sig_time = ps.get("signal_time")
-                        current_candle_count = len(completed_bars)
+                        if signal_timeframe == "5m":
+                            hh_p, mm_p = map(int, current_time_str.split(":"))
+                            cur_5m_p = f"{today_str}T{hh_p:02d}:{(mm_p // 5) * 5:02d}"
+                            seed_p = getattr(run_multi_symbol_trader, "_5m_seed_cache", {}).get(sym, {})
+                            bars_5m_p = build_5m_session_bars(
+                                seed_p.get("all_5m", seed_p.get("prior", [])),
+                                completed_bars,
+                                today_str,
+                                cur_5m_bucket=cur_5m_p,
+                            )
+                            current_candle_count = len(bars_5m_p) if bars_5m_p else len(completed_bars)
+                        else:
+                            current_candle_count = len(completed_bars)
 
                         # Hard cutoff & stale expiry guard BEFORE confirming (prevents 9m+ stale signals executing late)
                         if current_time_str >= no_entries_after or current_time_str >= flat_by or bar_time >= no_entries_after:
@@ -1227,20 +1294,27 @@ def run_multi_symbol_trader():
                                 raw_5m = [b for b in resp_5m["data"] if b[0][:16] < cur_5m_bucket]
                                 prior_5m = [b for b in raw_5m if not str(b[0]).startswith(today_str)]
                                 run_multi_symbol_trader._5m_seed_cache[sym] = {
-                                    "date": today_str, "prior": prior_5m, "raw_fallback": raw_5m
+                                    "date": today_str, "prior": prior_5m, "all_5m": raw_5m, "raw_fallback": raw_5m
                                 }
                                 seed_entry = run_multi_symbol_trader._5m_seed_cache[sym]
 
-                            today_5m = aggregate_1m_to_5m(completed_bars, cur_5m_bucket=cur_5m_bucket)
-                            if today_5m and seed_entry.get("prior"):
-                                bars_5m = seed_entry["prior"] + [b for b in today_5m if str(b[0]).startswith(today_str)]
-                            else:
+                            bars_5m = build_5m_session_bars(
+                                seed_entry.get("all_5m", seed_entry.get("prior", [])),
+                                completed_bars,
+                                today_str,
+                                cur_5m_bucket=cur_5m_bucket,
+                            )
+                            if not bars_5m:
                                 bars_5m = seed_entry.get("raw_fallback", [])
 
-                            run_multi_symbol_trader._last_5m_eval[sym] = cur_5m_bucket
                             if len(bars_5m) < 35:
+                                run_multi_symbol_trader._last_5m_eval[sym] = cur_5m_bucket
                                 continue
                             eval_bar = bars_5m[-1]
+                            if strategy_engine.mode == "RELATIVE_STRENGTH_BREAKOUT" and not is_benchmark_aligned_for_bar(benchmark_bars, eval_bar[0]):
+                                # Do not lock _last_5m_eval yet; retry once NIFTY 50 5m bar catches up
+                                continue
+                            run_multi_symbol_trader._last_5m_eval[sym] = cur_5m_bucket
                             eval_time = eval_bar[0].split("T")[1][:5] if "T" in eval_bar[0] else eval_bar[0].split(" ")[1][:5]
                             if not ("09:30" <= eval_time < no_entries_after):
                                 continue
@@ -1252,7 +1326,7 @@ def run_multi_symbol_trader():
                                 "close": [float(b[4]) for b in bars_5m],
                                 "volume": [float(b[5]) if len(b) > 5 else 0.0 for b in bars_5m]
                             }
-                            sig_h, sig_l, sig_c, sig_t, sig_idx = float(eval_bar[2]), float(eval_bar[3]), float(eval_bar[4]), eval_time, len(completed_bars) - 1
+                            sig_h, sig_l, sig_c, sig_t, sig_idx = float(eval_bar[2]), float(eval_bar[3]), float(eval_bar[4]), eval_time, len(bars_5m) - 1
                         else:
                             bars_dict = {
                                 "timestamp": [b[0] for b in completed_bars],
