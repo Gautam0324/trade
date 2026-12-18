@@ -391,8 +391,19 @@ class StrategyEngine:
         atr_series = indicators.calculate_atr(highs, lows, closes, 14)
         atr = atr_series[-1] or (c * 0.01)
 
-        # Bullish Outperformance Breakout
+        # Bullish Outperformance Breakout (Institutional VWAP + Non-Bearish Benchmark + Non-Exhaustion RSI <= 82)
         if rel_strength >= 0.003 and c > prior_high and c >= o:
+            vols = bars.get("volume", [0] * len(closes))
+            t_idx = next((idx for idx, t in enumerate(stock_times) if stock_times and str(t).startswith(str(stock_times[-1])[:10])), max(0, len(closes) - 20))
+            if len(vols) == len(closes) and sum(vols[t_idx:]) > 0:
+                vwap_val = indicators.calculate_vwap(highs[t_idx:], lows[t_idx:], closes[t_idx:], vols[t_idx:])[-1]
+                if vwap_val and c < vwap_val:
+                    return self._empty_signal(symbol, exchange, "RELATIVE_STRENGTH_BREAKOUT", f"Price {c:.2f} below session VWAP {vwap_val:.2f}")
+            if self._get_benchmark_bias(benchmark_bars) == "BEARISH":
+                return self._empty_signal(symbol, exchange, "RELATIVE_STRENGTH_BREAKOUT", f"Benchmark ({self.benchmark_symbol}) is BEARISH")
+            rsi_val = indicators.calculate_rsi(closes, 14)[-1]
+            if rsi_val is not None and rsi_val > 82.0:
+                return self._empty_signal(symbol, exchange, "RELATIVE_STRENGTH_BREAKOUT", f"Exhaustion RSI {rsi_val:.1f} > 82.0")
             stop_loss = round(min(l, prior_high - (0.5 * atr)), 2)
             risk = round(c - stop_loss, 2)
             if risk > 0 and risk <= (c * 0.03):

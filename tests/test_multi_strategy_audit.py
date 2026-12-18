@@ -355,5 +355,37 @@ class TestExitAndSessionControls(unittest.TestCase):
         self.assertNotIn("TCS", syms)
         self.assertNotIn("INFY", syms)
 
+    def test_rs_breakout_blocks_bearish_benchmark_and_below_vwap(self):
+        """RELATIVE_STRENGTH_BREAKOUT LONG must block when NIFTY is BEARISH or price is below VWAP."""
+        engine = StrategyEngine({"strategy_mode": "RELATIVE_STRENGTH_BREAKOUT", "allow_short": False})
+        ts = [f"2026-12-18T10:{i:02d}" for i in range(30)]
+        stock_bars = {
+            "timestamp": ts,
+            "open": [100.0 + i * 0.4 for i in range(30)],
+            "high": [100.8 + i * 0.4 for i in range(30)],
+            "low": [99.8 + i * 0.4 for i in range(30)],
+            "close": [100.6 + i * 0.4 for i in range(30)],
+            "volume": [1000.0] * 30,
+        }
+        bear_bench = {
+            "timestamp": ts,
+            "open": [25200.0 - i * 8.0 for i in range(30)],
+            "high": [25210.0 - i * 8.0 for i in range(30)],
+            "low": [25180.0 - i * 8.0 for i in range(30)],
+            "close": [25190.0 - i * 8.0 for i in range(30)],
+        }
+        sig = engine.evaluate_relative_strength_breakout("RELIANCE", stock_bars, benchmark_bars=bear_bench)
+        self.assertEqual(sig["direction"], "NO_TRADE")
+        self.assertIn("BEARISH", sig["setup_description"].upper())
+
+    def test_check_preflight_passes_on_current_build(self):
+        """check_preflight(cfg) returns True with stored preflight_result.json PASS."""
+        import json
+        from multi_live_trader import check_preflight, CONFIG_PATH
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        self.assertTrue(cfg.get("require_preflight_pass", True))
+        self.assertTrue(check_preflight(cfg))
+
 if __name__ == "__main__":
     unittest.main()

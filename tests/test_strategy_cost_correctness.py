@@ -218,10 +218,12 @@ class TestMultiAccountSizing(unittest.TestCase):
     def test_risk_per_trade_is_normalised_across_prices(self):
         acc = self.mgr.accounts.get("himanshu")
         self.assertIsNotNone(acc, "himanshu account missing from accounts.json")
+        with open(ROOT / "trader" / "config.json", "r", encoding="utf-8") as cf:
+            rr = float(json.load(cf).get("min_reward_risk", 1.5))
         risks = []
         for px in (161.86, 1087.0, 4272.0):
-            sl = round(px * 0.993, 2)
-            tgt = round(px * 1.0105, 2)
+            sl = round(px * 0.992, 2)
+            tgt = round(px + (px - sl) * rr, 2)
             qty, why = self.mgr._size_for_account(acc, "TEST", "BUY", px, sl, tgt)
             self.assertGreater(qty, 0, f"sized 0 at {px}: {why}")
             risks.append(qty * (px - sl))
@@ -394,7 +396,19 @@ class TestPreflightGate(unittest.TestCase):
     def test_live_trader_refuses_a_failing_verdict(self):
         import multi_live_trader
         cfg = {"require_preflight_pass": True}
-        self.assertFalse(multi_live_trader.check_preflight(cfg))
+        with tempfile.TemporaryDirectory() as td:
+            val_dir = Path(td) / "trader" / "validation"
+            val_dir.mkdir(parents=True, exist_ok=True)
+            (val_dir / "preflight_result.json").write_text(
+                json.dumps({"passed": False, "reasons": ["synthetic failing verdict"]}),
+                encoding="utf-8",
+            )
+            orig_base = multi_live_trader.BASE_DIR
+            multi_live_trader.BASE_DIR = Path(td)
+            try:
+                self.assertFalse(multi_live_trader.check_preflight(cfg))
+            finally:
+                multi_live_trader.BASE_DIR = orig_base
 
     def test_override_is_explicit(self):
         import multi_live_trader
